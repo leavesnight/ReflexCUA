@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>CUA · 连续动作练习</title>
+<style>
+body{margin:0;background:#112833;color:#ecfaf8;font:16px "Microsoft YaHei",sans-serif}
+main{width:800px;margin:32px auto}
+canvas{display:block;background:#1b3946;border-radius:12px;touch-action:none;cursor:crosshair}
+button{font:inherit;background:#88eed2;color:#102b38;padding:12px 32px;border:0;border-radius:8px}
+footer{display:flex;margin-top:16px;justify-content:space-between;align-items:center}
+</style>
+<main><h2>连续动作练习</h2>
+<p>在画布内按住左键拖动。仅记录本次画布拖动，松开后可导出。刷新清空。</p>
+<canvas width="800" height="360"></canvas>
+<footer><button disabled>导出 JSONL</button><output>等待拖动</output></footer></main>
+<script>
+const pad=document.querySelector('canvas'),ctx=pad.getContext('2d'),btn=document.querySelector('button'),statusBox=document.querySelector('output')
+ctx.strokeStyle='#88eed2';ctx.lineWidth=4;ctx.lineCap='round'
+let active=null,start,rows=[]
+function record(e,op){
+ const r=pad.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top
+ rows.push({seq:rows.length+1,timestamp_ms:e.timeStamp-start,op,x,y,buttons:e.buttons,width:800,height:360})
+ statusBox.textContent=rows.length+' 条事件 · '+op
+ if(op==='down'){ctx.beginPath();ctx.moveTo(x,y)}
+ if(op==='move'){ctx.lineTo(x,y);ctx.stroke()}
+}
+pad.onpointerdown=e=>{
+ if(active!==null||e.button!==0)return
+ active=e.pointerId;pad.setPointerCapture(active);btn.disabled=true
+ if(!rows.length)start=e.timeStamp
+ record(e,'down')
+}
+pad.onpointermove=e=>{
+ if(active!==e.pointerId)return
+ const points=e.getCoalescedEvents?.()||[]
+ for(const p of points.length?points:[e])record(p,'move')
+}
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
+ if(active!==e.pointerId)return
+ record(e,e.type==='pointerup'?'up':'gap');active=null;btn.disabled=false
+}
+btn.onclick=()=>{
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([rows.map(row=>JSON.stringify(row)).join('\n')+'\n']))
+ link.download='motion.jsonl';link.click()
+}
+</script>

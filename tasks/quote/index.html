@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>CUA · 报价复核</title>
+<style>
+body{background:#edf2f6;color:#163446;font:18px "Microsoft YaHei",sans-serif;margin:0}
+main{margin:60px auto;width:520px;padding:40px;background:white;border-radius:20px}
+small{font:bold 14px monospace;letter-spacing:2px;color:#087965}
+h1{margin:10px 0 22px}label{display:flex;justify-content:space-between;align-items:center;height:80px}
+input,button{font:inherit;border:1px solid #bacbd1;border-radius:8px;padding:12px;width:180px}
+button{margin-top:24px;color:white;background:#087965;border:none;width:100%;cursor:pointer}
+button:disabled{opacity:.6}p{font-size:15px;color:#456}
+</style>
+<main><small>OPENSKYDIVE / QUOTE 01</small><h1>报价复核</h1>
+<label>产品 A　原价 ¥100<input autofocus inputmode="numeric" aria-label="A"></label>
+<label>产品 B　原价 ¥200<input inputmode="numeric" aria-label="B"></label>
+<button>导出 CSV</button><p role="status">填写两项报价后导出</p></main>
+<script>
+const button=document.querySelector('button'), notice=document.querySelector('p')
+button.onclick=()=>{
+ const [a,b]=Array.from(document.querySelectorAll('input'),x=>x.value)
+ if(![a,b].every(x=>/^\d{1,5}$/.test(x))){notice.textContent='请填写整数价格';return}
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob(['sku,price\nA,'+a+'\nB,'+b+'\n'],{type:'text/csv'}))
+ link.download='quote.csv';link.click()
+ button.disabled=true;notice.textContent='已导出　A ¥'+a+'　B ¥'+b
+}
+</script>

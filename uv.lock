@@ -95,7 +95,7 @@ wheels = [
 ]
 
 [[package]]
-name = "openskydive-cua"
+name = "reflexcua"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

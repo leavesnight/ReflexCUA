@@ -11,10 +11,19 @@ uv sync --locked --python 3.12
 uv run playwright install --only-shell chromium
 uv run python -m unittest discover -s tests/contract -v
 uv run demo.py --repeat 5
+uv run demo.py --showcase
 uv run motion.py
 ```
 
-首次运行需要联网下载依赖和浏览器。Linux 还需满足 Chromium 的系统库依赖。当前只在 Windows 主机验证。
+首次运行需要联网下载依赖和浏览器。Linux 还需满足 Chromium 的系统库依赖。--showcase 只运行一次文本改价，在动作之间增加等待以方便观看，不能用来评测速度。
+
+已在 Windows 11 主机和 VirtualBox Ubuntu 20.04.6 来宾分别验证了离线浏览器任务。Ubuntu 20.04 不在本版 Playwright 的支持范围内。本次来宾已有 Chrome 131 和中文字体，完成 uv sync 后，在来宾的同一个 shell 中用以下命令替代上面的浏览器安装步骤，再运行测试。该兼容配置仅用于本地离线任务。
+
+```sh
+export REFLEX_CHROME=/usr/bin/google-chrome
+export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
+uv run playwright install ffmpeg
+```
 
 ## 看结果
 

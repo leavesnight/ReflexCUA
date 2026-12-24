@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -60,7 +61,7 @@ async def main():
         Slice(1000 / 6, "up", "left"),
     ]
     async with async_playwright() as p:
-        browser = await p.chromium.launch()
+        browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
             chunk, path = await drag(browser, root / "stop", block, True)
             if chunk["stop_reason"] != "interrupt" or not 0 < sum(chunk["mask"]) < 6:

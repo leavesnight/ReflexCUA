@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import platform
 import subprocess
 from pathlib import Path
@@ -18,12 +19,14 @@ from tasks.quote.verify import verify
 BASE = Path(__file__).resolve().parent
 
 
-async def quote(ex, page, case, root):
+async def quote(ex, page, case, root, pace=0):
     await ex.observe()
+    await asyncio.sleep(pace * 1.6)
 
     async def act(op, value):
         if await ex.step(ex.plan, ex.frame, [Slice(0, op, value)]) != 1:
             raise RuntimeError("action rejected")
+        await asyncio.sleep(pace)
 
     # Fixed visual layout. No form selectors or script evaluation.
     await act("click", (625, 357))
@@ -33,9 +36,11 @@ async def quote(ex, page, case, root):
     if case != "normal":
         old = ex.plan
         await ex.interrupt("A 改八五折，其他不变")
+        await asyncio.sleep(pace * 1.5)
         await ex.resume()
         if await ex.step(old, ex.frame, [Slice(0, "click", (500, 655))]):
             raise RuntimeError("old plan accepted")
+        await asyncio.sleep(pace * 1.7)
         if case != "wrong":
             await act("click", (625, 357))
             await act("hotkey", "Control+a")
@@ -44,10 +49,10 @@ async def quote(ex, page, case, root):
         await act("click", (500, 655))
     download = await receipt.value
     await download.save_as(root / "artifacts/quote.csv")
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.15 + 2 * pace)
 
 
-async def run(browser, case, batch):
+async def run(browser, case, batch, pace=0):
     root = batch / (case + "-" + uuid4().hex[:10])
     (root / "artifacts").mkdir(parents=True)
     (root / "frames").mkdir()
@@ -66,6 +71,8 @@ async def run(browser, case, batch):
         task="quote",
         case=case,
         platform=platform.system(),
+        os_version=platform.platform(),
+        pace=pace,
         adapter="chromium-headless",
         version=browser.version,
         clock="monotonic_ms",
@@ -78,7 +85,7 @@ async def run(browser, case, batch):
     try:
         await page.goto((BASE / "tasks/quote/index.html").as_uri())
         trace.emit("reset", scope="fresh_context")
-        await quote(ex, page, case, root)
+        await quote(ex, page, case, root, pace)
     finally:
         try:
             await ex.release()
@@ -110,15 +117,17 @@ async def run(browser, case, batch):
     return result
 
 
-async def main(n):
+async def main(n, showcase=False):
     batch = BASE / "runs" / uuid4().hex[:10]
     print(batch, flush=True)
     async with async_playwright() as p:
-        browser = await p.chromium.launch()
+        browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
             results = [
-                await run(browser, c, batch)
-                for c in ["normal", "change"] * n + ["wrong"]
+                await run(browser, c, batch, 0.85 if showcase else 0)
+                for c in (
+                    ["change"] if showcase else ["normal", "change"] * n + ["wrong"]
+                )
             ]
             (batch / "summary.json").write_text(
                 json.dumps(results, indent=2), encoding="utf8"
@@ -130,7 +139,8 @@ async def main(n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--showcase", action="store_true", help="Paced interrupt demo")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("repeat must be positive")
-    asyncio.run(main(args.repeat))
+    asyncio.run(main(args.repeat, args.showcase))

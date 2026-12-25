@@ -3,6 +3,7 @@
 import asyncio
 import wave
 from pathlib import Path
+from time import perf_counter
 
 RATE = 16000
 SAMPLES = 640
@@ -46,14 +47,14 @@ async def wav_blocks(path, *, realtime=True):
             raise ValueError("expected 16 kHz s16 mono PCM WAV")
         if not 0 < f.getnframes() <= RATE * 120:
             raise ValueError("provide a single utterance up to two minutes")
-        start = asyncio.get_running_loop().time()
+        start = perf_counter()
         offset = 0
         while pcm := f.readframes(SAMPLES):
             stop = offset + len(pcm) // 2
             if realtime:
-                await asyncio.sleep(
-                    max(0, start + stop / RATE - asyncio.get_running_loop().time())
-                )
+                # Check the sample clock even when a coarse loop timer fires early.
+                while (left := start + stop / RATE - perf_counter()) > 0:
+                    await asyncio.sleep(left)
             yield offset, pcm
             offset = stop
         if offset != f.getnframes():

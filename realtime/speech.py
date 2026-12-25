@@ -51,7 +51,9 @@ class SpeechGate:
             # A press may span chunks. Waiting for the next slice or for the
             # transcript to settle could leave a drag or a game key stuck.
             ex = self.session.ex
-            if (ex.held or ex.in_flight) and not ex.stop.is_set():
+            if (
+                ex.held or ex.in_flight or self.session.playback_active
+            ) and not ex.stop.is_set():
                 self.early[turn] = "buffer"
                 ex.log.emit("speech_hold", speaker=speaker, turn=turn)
                 await self.session.interrupt("pending speech", "asr")

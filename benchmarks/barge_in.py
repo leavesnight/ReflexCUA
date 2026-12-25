@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import platform
+import wave
 from dataclasses import asdict
 from math import ceil
 from pathlib import Path
@@ -17,9 +18,11 @@ from benchmarks.report import metrics
 from core.action_chunk import CANVAS, Slice
 from core.episode import reset
 from inference.action_dsl import bind
-from realtime.asr import ChineseCTC, wav_blocks
+from realtime.asr import RATE, ChineseCTC, wav_blocks
+from realtime.playback import QUANTUM, play_reference
 from realtime.speech import SpeechGate
 from realtime.voice import recognize
+from recorder.audio import AudioTracks
 from recorder.demonstration import assess
 from recorder.evidence import check_events, require
 
@@ -44,9 +47,60 @@ async def must_refuse_resume(session):
     raise RuntimeError("resume incorrectly granted")
 
 
-async def stimulate(session, case, model):
+async def duplex(session, model, root):
+    """Use two known local fixtures, without a microphone or sound output."""
+    recognizer, user, reference = model
+    tracks = AudioTracks(root, session.ex.log, ("agent", "user"))
+    try:
+        async with asyncio.TaskGroup() as group:
+            output = group.create_task(
+                play_reference(session, session.ex.plan, reference, tracks=tracks)
+            )
+            await asyncio.sleep(0.22)
+            stats = await recognize(
+                session, recognizer, wav_blocks(user), tracks=tracks
+            )
+    finally:
+        meta = tracks.close()
+    end = output.result()
+    played = end["played_samples"]
+    require(
+        end["reason"] == "revoked" and 0 < played < len(reference) // 2,
+        "reference not cut",
+    )
+    with wave.open(str(root / "agent.wav"), "rb") as f:
+        require(
+            f.getnframes() == played
+            and f.readframes(played) == reference[: 2 * played],
+            "wrong agent prefix",
+        )
+    with (
+        wave.open(str(root / "user.wav"), "rb") as f,
+        wave.open(str(user), "rb") as source,
+    ):
+        require(
+            f.getnframes() == stats["samples"] == source.getnframes()
+            and f.readframes(stats["samples"]) == source.readframes(stats["samples"]),
+            "user audio lost during cancellation",
+        )
+    require(meta["missing"] == ["system"], "unexpected audio track")
+    require(bool(meta["activity_overlap_ms"]), "no active digital speech overlap")
+    stats["duplex"] = {
+        "output": "digital",
+        "played_samples": played,
+        "discarded_samples": end["requested_samples"] - played,
+        "user_samples": stats["samples"],
+        "active_overlap_ms": round(
+            sum(b - a for a, b in meta["activity_overlap_ms"]), 3
+        ),
+        "rate": RATE,
+    }
+    return stats
+
+
+async def stimulate(session, case, model, root):
     if case == "wav":
-        stats = await recognize(session, model[0], wav_blocks(model[1]))
+        stats = await duplex(session, model, root)
         require(
             stats["recognized_characters"] > 0 and stats["partials"] > 0,
             "no speech recognized",
@@ -70,7 +124,14 @@ async def stimulate(session, case, model):
 
 async def trial(browser, root, case, model=None):
     require(case in CASES or (case == "wav" and model), "unsupported trial")
-    async with reset(browser, root, "motion", case=case, video=False) as (
+    async with reset(
+        browser,
+        root,
+        "motion",
+        case=case,
+        video=False,
+        audio_tracks=["user", "agent"] if case == "wav" else [],
+    ) as (
         session,
         page,
         downloads,
@@ -110,7 +171,7 @@ async def trial(browser, root, case, model=None):
             await asyncio.sleep(0.055)
             require(ex.in_flight, "missing pending action")
             ex.log.emit("stimulus", case=case)
-            owner, stats = await stimulate(session, case, model)
+            owner, stats = await stimulate(session, case, model, root)
         stopped = owner != "agent"
         result = queued.result()
         require(
@@ -208,6 +269,28 @@ async def trial(browser, root, case, model=None):
         result["stop_ms"] = round(receipt["stopped_ms"] - receipt["received_ms"], 3)
         if stats:
             (activity,) = of("speech_activity")
+            (end,) = of("playback_end")
+            (start,) = of("playback_start")
+            acks = of("playback_ack")
+            require(
+                start["seq"]
+                < acks[0]["seq"]
+                <= acks[-1]["seq"]
+                < activity["seq"]
+                < end["seq"]
+                and all(r["plan_id"] == 1 for r in [start, *acks, end])
+                and end["reason"] == "revoked"
+                and end["played_samples"] == stats["duplex"]["played_samples"]
+                and [r["played_samples"] for r in acks]
+                == list(range(QUANTUM, end["played_samples"] + 1, QUANTUM)),
+                "unexpected agent output around interruption",
+            )
+            result["duplex"] = {
+                **stats["duplex"],
+                "activity_to_output_close_ms": round(
+                    end["timestamp_ms"] - activity["timestamp_ms"], 3
+                ),
+            }
             require(
                 activity["seq"] < receipt["seq"] < of("partial")[0]["seq"],
                 "did not brake on activity",
@@ -234,9 +317,19 @@ async def measure(repeat=1, asr=None):
                     for case in cases:
                         model = None
                         if case == "wav":
+                            reference = b"".join(
+                                [
+                                    pcm
+                                    async for _, pcm in wav_blocks(
+                                        asr / "test_wavs" / f"{1 - i % 2}.wav",
+                                        realtime=False,
+                                    )
+                                ]
+                            )
                             model = (
                                 await asyncio.to_thread(ChineseCTC, asr),
                                 asr / "test_wavs" / f"{i % 2}.wav",
+                                reference,
                             )
                         records.append(
                             await trial(browser, Path(tmp) / f"{i}-{case}", case, model)

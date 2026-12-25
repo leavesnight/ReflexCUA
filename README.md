@@ -60,7 +60,7 @@ uv run playwright install ffmpeg
 
 Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口所属进程并给任务画布发数字键，不切换日常桌面。Linux 需要 PATH 下的 Xvfb 和 xauth。每次创建单独的 X 显示器，限制在该显示器上使用 XTEST 点击。进程退出即清理。本任务只适配自带的 800 × 500 窗口。
 
-集成测试默认跳过。要实跑 Beacon，PowerShell 使用 `$env:REFLEX_NATIVE_TEST='1'`，Linux 使用 `export REFLEX_NATIVE_TEST=1`。同样设置 `REFLEX_BROWSER_TEST=1` 可增加离线 Chromium 的 8 个改名场景。设置后再次运行上方 unittest 命令。
+集成测试默认跳过。用 `uv run --locked verify.py --desktop` 同时跑 Beacon 和离线 Chromium，包括 8 个改名场景。只跑浏览器集成时使用 `--browser`。
 
 在已有 VirtualBox 来宾内放好同版项目、依赖和 Xvfb。宿主执行 `uv run python vmcheck.py VM名称 --folder ReflexCUA --port 2222`，按需替换名称和目录。脚本只检查运行状态、本机 SSH 转发规则和来宾虚拟化标识，再运行固定测试集。SSH 需预先认证，目录参数为来宾用户主目录的一级子目录。脚本不启动虚拟机，不改快照和转发配置。
 
@@ -111,7 +111,9 @@ uv run --extra speech --extra echo python -m benchmarks.echo MODEL MODEL/test_wa
 uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/1.wav --reference MODEL/test_wavs/0.wav
 ```
 
-不带模型也能执行 `uv run python -m benchmarks.barge_in`。测试按住左键和 W、D 拖拽，检查页面实际收到的按键、移动和释放。8 类转写事件覆盖停止、改口、取消、人工接管、来源未知、附和、Agent 和系统回放。加 `--asr MODEL` 会在每轮增加一条流式 WAV，仍不打开麦克风。
+不带模型也能执行 `uv run python -m benchmarks.barge_in`。测试按住左键和 W、D 拖拽，检查页面实际收到的按键、移动和释放。8 类转写事件覆盖停止、改口、取消、人工接管、来源未知、附和、Agent 和系统回放。
+
+加 `--asr MODEL` 每轮多测一次双轨打断。用模型包里的两段中文 WAV 分别模拟 Agent 播放和用户插话，下一轮对调。用户开口后检查页面是否松键、旧动作是否被取消、Agent 未播部分是否丢弃、用户整段输入是否保留。仅在临时目录核对两轨音频，结束后清理。数字播放不调用扬声器或麦克风。
 
 ## 看结果
 

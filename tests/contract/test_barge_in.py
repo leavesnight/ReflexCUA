@@ -18,5 +18,12 @@ class BargeIn(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(trial["target_events"], 7 if trial["stopped"] else 8)
             if trial["case"] == "wav":
                 self.assertGreaterEqual(trial["activity_to_stop_ms"], 0)
+                duplex = trial["duplex"]
+                self.assertEqual(duplex["output"], "digital")
+                self.assertGreater(duplex["played_samples"], 0)
+                self.assertGreater(duplex["discarded_samples"], 0)
+                self.assertGreater(duplex["user_samples"], 0)
+                self.assertGreater(duplex["active_overlap_ms"], 0)
+                self.assertGreaterEqual(duplex["activity_to_output_close_ms"], 0)
             if trial["case"] == "takeover":
                 self.assertEqual(trial["owner"], "human")

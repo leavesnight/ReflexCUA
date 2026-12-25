@@ -41,6 +41,7 @@ class Session:
         self.owner = "agent"
         self.epoch = 0
         self.closed = False
+        self.playback_active = False
         self.pending_speech = executor.pending_speech
         self.cancelled = False
 

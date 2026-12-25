@@ -59,6 +59,20 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 - 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只有画布拖动期间才记录位移、滚轮和 WASD。用 `uv run python -m recorder.windows motion.jsonl --source human` 导出按时间切分的样本。手工导入时由采集人如实指定来源。画布自身时钟与执行器分开，不能直接跨时钟相减。
 - Beacon 输出独立的 screen.mp4、frames、manifest.json、events.jsonl、receipt.json 和 verdict.json。用 `uv run python -m benchmarks.report runs/windows/beacon/latest` 复算指标。采集与编码独立运行，视频为固定帧率，精确时间对齐以 video_frame.capture_ms 为准。
 
+## 回放和训练导出
+
+对当前版本的报价、改名、拖拽和 Beacon 运行结果，指定一个或多个批次目录。下例在 Windows 上使用。虚拟机替换为 `runs/linux`。输出文件必须是新文件。
+
+```sh
+uv run python -m recorder.review runs/windows/rename/latest runs/windows/motion/latest --output review.html
+uv run python -m recorder.dataset runs/windows/rename/latest runs/windows/motion/latest --output sample.zip
+uv run python -m recorder.dataset --verify sample.zip
+```
+
+直接打开 HTML 查看每个动作前后的截图、点击位置、回执和筛选结果。单步播放按固定节奏展示，时间戳取自原日志。文件包含截图，默认只在本地使用。
+
+ZIP 仅含 Agent 正向样本、动作前可用的 PNG 和校验清单。回执与任务证据分别核对，未知来源、序号缺口、帧错位、录像缺失和未释放的按键都会阻止导出。误点、撤销、失败整轮、测试框架导出点击以及重复回放都不会成为正向标签。只有动作掩码为 1 的分片可计损失。没有导出真人示范或录音。旧格式缺少必要字段时请重新运行。批次与模型评测建议按任务和布局分组划分，避免同一画面进入训练和验证。
+
 ## 接口与边界
 
 固定策略 → core/executor.py → adapters/browser.py → 本地任务页面。core/action_chunk.py 检查动作白名单、时序和归一化坐标。recorder/input_stream.py 异步写事件，recorder/chunk_export.py 按回执导出动作块。tasks/quote/verify.py 从 CSV 和事件独立验收。

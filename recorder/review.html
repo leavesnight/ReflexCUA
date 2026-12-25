@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>ReflexCUA · 轨迹回放</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#152337;background:#f4f6fa;--muted:#607188;--accent:#1557b0;--green:#067255}
+body{margin:0}
+header,section,footer,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:16px 4%;background:#142038;color:white}
+header b{letter-spacing:.3px;font-size:20px}
+header span{font-size:14px;font-weight:400;margin-left:14px;color:#aebeda}
+button,select{font:inherit;color:inherit;cursor:pointer;border-radius:7px;padding:7px 14px;background:white;border:1px solid #d7e0ec}
+button:hover{background:#e3edff}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #40b095}
+select{background:#243655;border-color:#405575;color:#f9fbff;max-width:100%}
+main{margin:auto;max-width:1510px;padding:20px 4%}
+h1{font-size:24px;margin:0 0 5px}
+p{margin:0}
+small,.muted{color:var(--muted);font-size:13px;font-weight:400}
+section{margin-bottom:16px}
+#score{font-size:14px;color:var(--green);background:#dcf4eb;border-radius:8px;padding:10px 16px}
+article{display:grid;grid-template-columns:minmax(0,1fr) minmax(302px,30%);gap:18px}
+aside,.viewer{background:white;border-radius:14px;overflow:hidden;border:1px solid #dce3ed}
+.viewer{padding:14px}
+nav{margin-bottom:12px}
+nav button{padding:5px 11px;font-size:14px}
+button[aria-pressed=true],#play{background:var(--accent);color:white;border-color:var(--accent)}
+figure{margin:0;border-radius:7px;position:relative;border:1px solid #d9e0ea;overflow:hidden;background:#f4f6fa}
+img{display:block;width:100%;height:auto}
+#marker{display:none;position:absolute;width:34px;height:34px;border:3px solid #ff512f;background:#ffb18366;box-shadow:0 0 0 3px #fff;border-radius:50%;transform:translate(-50%,-50%)}
+footer{margin-top:12px}
+footer button{padding:6px 10px;white-space:nowrap;font-size:14px}
+input{flex:1;min-width:40px;accent-color:var(--accent)}
+aside{min-width:0;display:flex;flex-direction:column}
+aside>.row{padding:16px 18px;border-bottom:1px solid #e4e9f1}
+#steps{max-height:min(65vh,670px);overflow:auto;padding:8px;flex:1}
+#steps button{display:block;text-align:left;width:100%;border:1px solid transparent;padding:12px;margin-bottom:3px}
+#steps .chosen{background:#eef5ff;border-color:#8ab2ed}
+#steps b{font-size:15px;overflow-wrap:anywhere}
+#steps small{display:block;font-size:12px;margin-top:4px}
+#steps .tag{font-size:12px;letter-spacing:.2px;color:#415c85;font-weight:bold;margin-right:8px}
+em{font-size:12px;font-style:normal;white-space:nowrap;padding:1px 8px;border-radius:5px;background:#f2ebe4;color:#855620}
+em.keep{color:var(--green);background:#d9f5ea}
+em.pause{color:#ac3836;background:#ffe9e9}
+#detail{margin-top:12px;flex-wrap:wrap}
+#mask{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#mask i{width:13px;height:13px;border-radius:3px;background:#d8e0ed}
+#mask i.yes{background:#198c71}
+#tip{font-size:13px;margin:14px 0;color:var(--muted)}
+@media(max-width:900px){article{grid-template-columns:1fr}section,header{flex-wrap:wrap}h1{font-size:21px}header span{font-size:12px}main{padding:14px}footer{gap:6px}footer button{font-size:12px;padding:6px 8px}select{font-size:14px}#steps{max-height:400px}}
+</style>
+</head>
+<body>
+<header><b>ReflexCUA<span>轨迹回放</span></b><select id="episode" aria-label="选择平台与任务"></select></header>
+<main>
+<section><div><h1 id="title"></h1><p class="muted" id="subtitle"></p></div><div id="score"></div></section>
+<article>
+<div class="viewer">
+<nav><div><button id="pre">动作前</button> <button id="post">动作后</button></div><small id="clock"></small></nav>
+<figure><img alt="任务窗口截图" id="frame"><span id="marker"></span></figure>
+<footer>
+<button id="prev" aria-label="上一步">←</button><button id="play">播放</button><button id="next" aria-label="下一步">→</button>
+<input type="range" min="0" value="0" id="slider" aria-label="步骤"><small id="index"></small>
+</footer>
+<div id="detail" class="row"><strong id="action"></strong><div id="mask" class="muted"></div></div>
+<p id="info" class="muted"></p>
+</div>
+<aside><div class="row"><strong>执行记录</strong><small>正向训练筛选</small></div><div id="steps"></div></aside>
+</article>
+<p id="tip">按 ← → 切换动作，空格播放。每步定时展示，时间标记取自原始日志。绿格表示有回执，灰格表示未执行。失败尝试与清理动作不作为正向标签。</p>
+</main>
+<script type="application/json" id="data">__PAYLOAD__</script>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const {items,images}=JSON.parse($('data').textContent)
+const node=(tag,text,cls='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
+let episode,steps,pos=0,before=true,timer=null
+const labels={omit:'排除',keep:'保留',pause:'暂停'}
+items.forEach((item,i)=>$('episode').add(new Option(item.platform+'　/　'+item.name,i)))
+function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function load(){
+ stop()
+ episode=items[$('episode').selectedIndex]
+ steps=episode.steps
+ $('title').textContent=episode.name
+ $('subtitle').textContent=episode.platform+'　·　'+steps.length+' 条记录　·　保留 '+episode.accepted+' 个动作块'+(episode.preplan?'　·　采用 L3 预案':'')
+ $('score').textContent=(episode.success?'任务通过':episode.passed?'按预期暂停':'验证器拒绝')+(episode.commits==null?'':'　·　提交 '+episode.commits+' 次')
+ $('score').style.color=episode.success?'#067255':'#984318'
+ $('score').style.background=episode.success?'#dcf4eb':'#fff0e4'
+ $('steps').replaceChildren()
+ steps.forEach((s,i)=>{
+   const b=node('button',''),row=node('div','','row'),name=node('b','')
+   name.append(node('span',s.level,'tag'),document.createTextNode(s.title))
+   row.append(name,node('em',labels[s.status],s.status))
+   b.append(row,node('small',Math.round(s.time)+' ms　·　'+s.note))
+   b.onclick=()=>go(i)
+   $('steps').append(b)
+ })
+ $('slider').max=steps.length-1
+ before=true
+ go(0)
+}
+function show(){
+ const s=steps[pos]
+ $('pre').setAttribute('aria-pressed',String(before))
+ $('post').setAttribute('aria-pressed',String(!before))
+ $('frame').src='data:image/png;base64,'+images[before?s.before:s.after]
+ $('marker').style.display=s.point&&before?'block':'none'
+ if(s.point){$('marker').style.left=s.point[0]/10+'%';$('marker').style.top=s.point[1]/10+'%'}
+ $('prev').disabled=pos===0
+ $('next').disabled=pos===steps.length-1
+ $('slider').value=pos
+ $('index').textContent=(pos+1)+' / '+steps.length
+ $('clock').textContent='P'+s.plan+'　·　'+(s.time/1000).toFixed(3)+' s'
+ $('action').textContent=s.level+'　'+s.title
+ $('info').textContent=s.note
+ $('mask').replaceChildren()
+ if(s.mask.length){
+  $('mask').textContent='执行掩码 '
+  for(const bit of s.mask)$('mask').append(node('i','',bit?'yes':''))
+ }
+ Array.from($('steps').children).forEach((b,i)=>{b.className=i===pos?'chosen':''})
+ const el=$('steps').children[pos],box=$('steps')
+ const r=el.getBoundingClientRect(),p=box.getBoundingClientRect()
+ if(r.bottom>p.bottom)box.scrollTop+=r.bottom-p.bottom+6
+ else if(r.top<p.top)box.scrollTop-=p.top-r.top+6
+}
+function go(i){stop();pos=Math.max(0,Math.min(steps.length-1,i));show()}
+function play(){
+ if(timer)return stop()
+ if(pos===steps.length-1)pos=0
+ before=true;show()
+ $('play').textContent='暂停'
+ timer=setInterval(()=>{
+   if(!before&&pos===steps.length-1)return stop()
+   if(!before)pos++
+   before=!before;show()
+ },1050)
+}
+$('episode').onchange=load
+$('prev').onclick=()=>go(pos-1)
+$('next').onclick=()=>go(pos+1)
+$('slider').oninput=e=>go(Number(e.target.value))
+$('play').onclick=play
+$('pre').onclick=()=>{before=true;go(pos)}
+$('post').onclick=()=>{before=false;go(pos)}
+document.onkeydown=e=>{
+ if(['INPUT','SELECT'].includes(e.target.tagName))return
+ if(e.key==='ArrowLeft')go(pos-1)
+ if(e.key==='ArrowRight')go(pos+1)
+ if(e.code==='Space'){e.preventDefault();play()}
+}
+load()
+</script>
+</body></html>

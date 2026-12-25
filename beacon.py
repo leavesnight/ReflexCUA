@@ -87,6 +87,12 @@ async def solve(adapter, log, planner, feed):
 async def run(root, seed, planner=shape):
     (root / "frames").mkdir()
     manifest = {
+        "episode_id": f"beacon-{seed}-{platform.system().lower()}",
+        "clock": "monotonic_ms",
+        "audio_tracks": [],
+        "source": "fixture",
+        "width": 800,
+        "height": 500,
         "task": "beacon",
         "seed": seed,
         "platform": platform.system(),
@@ -104,6 +110,7 @@ async def run(root, seed, planner=shape):
         ):
             levels = await solve(adapter, trace, planner, feed)
             await asyncio.sleep(0.2)
+        trace.emit("closed")
     finally:
         trace.close()
     receipt = json.loads((root / "receipt.json").read_text())

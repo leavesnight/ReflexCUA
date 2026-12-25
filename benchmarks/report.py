@@ -28,7 +28,7 @@ def metrics(rows):
         elif kind == "stopped":
             latencies.append(t - stops[event["old_plan_id"]])
         elif kind == "frame":
-            frames[event["frame_id"]] = t
+            frames[event["frame_id"]] = event.get("capture_ms", t)
         elif kind == "dispatch":
             stale += int(event["plan_id"] in stops)
             errors.append(abs(t - event["due_ms"]))

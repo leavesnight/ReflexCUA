@@ -74,8 +74,11 @@ class Session:
         self.epoch += 1
         if self.owner != "human":
             self.owner = "human" if takeover else "paused"
-        self.ex.log.emit("ownership", owner=self.owner, epoch=self.epoch)
-        return await self.ex.interrupt(text, source)
+        try:
+            self.ex.log.emit("ownership", owner=self.owner, epoch=self.epoch)
+        finally:
+            receipt = await self.ex.interrupt(text, source)
+        return receipt
 
     async def resume(self, *, human_release=False):
         if (

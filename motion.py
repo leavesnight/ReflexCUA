@@ -6,27 +6,18 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
-from adapters.browser import SIZE, Browser
 from core.action_chunk import Slice
-from core.executor import Executor
+from core.episode import reset
 from recorder.batches import batch_dir
 from recorder.chunk_export import export, replay
-from recorder.input_stream import Trace
 from recorder.windows import windows
 
 BASE = Path(__file__).resolve().parent
 
 
 async def drag(browser, root, actions, interrupt):
-    root.mkdir(parents=True)
-    (root / "frames").mkdir()
-    page = await browser.new_page(viewport=SIZE, offline=True)
-    trace = Trace(root)
-    url = (BASE / "tasks/motion/index.html").as_uri()
-    ex = Executor(Browser(page, root, expected_url=url), trace)
-    try:
-        await page.goto(url)
-        await ex.observe()
+    async with reset(browser, root, "motion", case=root.name) as (session, page, _):
+        ex = session.ex
         await ex.step(1, 1, [Slice(0, "move", (200, 450))])
         task = asyncio.create_task(ex.step(1, ex.frame, actions))
         if interrupt:
@@ -40,15 +31,16 @@ async def drag(browser, root, actions, interrupt):
         if ex.stop.is_set():
             await ex.resume()
         async with page.expect_download(timeout=3000) as receipt:
-            if await ex.step(ex.plan, ex.frame, [Slice(0, "click", (165, 836))]) != 1:
+            if (
+                await ex.step(
+                    ex.plan, ex.frame, [Slice(0, "click", (165, 836))], purpose="export"
+                )
+                != 1
+            ):
                 raise RuntimeError("export rejected")
         await (await receipt.value).save_as(root / "motion.jsonl")
-    finally:
-        await ex.release()
-        await page.close()
-        trace.close()
-    # Exclude the test harness's final export click from training labels.
-    chunks = list(export(root / "events.jsonl"))[:-1]
+    # The export click is a harness action, never a movement label.
+    chunks = list(export(root / "events.jsonl"))
     (root / "chunks.jsonl").write_text(
         "".join(json.dumps(c) + "\n" for c in chunks), encoding="utf8"
     )
@@ -59,6 +51,20 @@ async def drag(browser, root, actions, interrupt):
     )
     if rows[0]["op"] != "down" or rows[-1]["op"] != "up" or rows[-1]["buttons"] != 0:
         raise RuntimeError("button was not released")
+    (root / "verdict.json").write_text(
+        json.dumps(
+            {
+                "passed": True,
+                "source": "agent",
+                "released": True,
+                "events": len(rows),
+                "executed_count": count,
+                "control_stop": interrupt,
+            },
+            indent=2,
+        ),
+        encoding="utf8",
+    )
     print(root.name, count, chunks[-1]["mask"], rows[-1]["x"])
     return chunks[-1], [(r["op"], r.get("x"), r.get("y")) for r in rows]
 
@@ -81,6 +87,18 @@ async def main(root):
             complete, _ = await drag(browser, root / "full", block, False)
             if sum(complete["mask"]) != 6:
                 raise RuntimeError("missed deadline")
+            (root / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "passed": True,
+                        "replay_matches": path == path2,
+                        "mask": chunk["mask"],
+                        "event_count": len(path),
+                    },
+                    indent=2,
+                ),
+                encoding="utf8",
+            )
         finally:
             await browser.close()
 

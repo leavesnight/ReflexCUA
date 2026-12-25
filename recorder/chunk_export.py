@@ -2,13 +2,19 @@ import json
 from pathlib import Path
 
 
-def export(path):
-    """One training example per proposal. Preserve actual dispatch times and masks."""
+def export(path, *, include_harness=False):
+    """Transport receipts for replay. Acknowledgement alone is not a positive label."""
+    with Path(path).open(encoding="utf8") as stream:
+        yield from chunks(
+            (json.loads(line) for line in stream), include_harness=include_harness
+        )
+
+
+def chunks(rows, *, include_harness=False):
     chunks = {}
     frames = {}
     held = set()
-    for line in Path(path).read_text("utf8").splitlines():
-        row = json.loads(line)
+    for row in rows:
         if row["type"] == "frame":
             frames[row["frame_id"]] = row["path"]
         if row["type"] == "cleanup":
@@ -24,6 +30,8 @@ def export(path):
                 "observation": frames.get(row["frame_id"]),
                 "held_before": sorted(held),
                 "source": "agent",
+                "purpose": row.get("purpose", "task"),
+                "prediction_ms": row["timestamp_ms"],
                 "mask": [0] * len(row["slices"]),
                 "events": [],
             }
@@ -35,13 +43,16 @@ def export(path):
             chunk = chunks.pop(cid)
             held = set(row["held_after"])
             chunk["held_after"] = sorted(held)
-            if row["stop_reason"] != "unknown":
+            chunk["post_frame_id"] = row.get("post_frame_id")
+            if row["stop_reason"] != "unknown" and (
+                include_harness or chunk["purpose"] != "export"
+            ):
                 chunk["stop_reason"] = row["stop_reason"]
                 yield chunk
 
 
-def replay(chunk):
-    from core.action_chunk import Slice, validate
+def replay(chunk, *, policy=None):
+    from core.action_chunk import QUOTE, Slice, validate
 
     items = [e for e in chunk["events"] if chunk["mask"][e["slice_id"]]]
     if not items:
@@ -50,5 +61,5 @@ def replay(chunk):
     actions = tuple(
         Slice(e["timestamp_ms"] - start, e["op"], e["value"]) for e in items
     )
-    validate(actions)
+    validate(actions, policy or QUOTE)
     return actions

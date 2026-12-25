@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 from adapters.browser import SIZE, Browser
 from core.action_chunk import Slice
 from core.executor import Executor
+from core.session import Session
 from recorder.batches import batch_dir
 from recorder.input_stream import Trace
 from tasks.quote.verify import verify
@@ -20,12 +21,20 @@ from tasks.quote.verify import verify
 BASE = Path(__file__).resolve().parent
 
 
-async def quote(ex, page, case, root, pace=0):
+async def quote(session, page, case, root, pace=0):
+    ex = session.ex
     await ex.observe()
     await asyncio.sleep(pace * 1.6)
 
     async def act(op, value):
-        if await ex.step(ex.plan, ex.frame, [Slice(0, op, value)]) != 1:
+        result = await session.step(
+            {
+                "plan_id": ex.plan,
+                "frame_id": ex.frame,
+                "actions": [{"at_ms": 0, "op": op, "value": value}],
+            }
+        )
+        if result["executed_count"] != 1:
             raise RuntimeError("action rejected")
         await asyncio.sleep(pace)
 
@@ -36,9 +45,9 @@ async def quote(ex, page, case, root, pace=0):
     await act("type", "180")
     if case != "normal":
         old = ex.plan
-        await ex.interrupt("A 改八五折，其他不变")
+        await session.interrupt("A 改八五折，其他不变")
         await asyncio.sleep(pace * 1.5)
-        await ex.resume()
+        await session.resume()
         if await ex.step(old, ex.frame, [Slice(0, "click", (500, 655))]):
             raise RuntimeError("old plan accepted")
         await asyncio.sleep(pace * 1.7)
@@ -62,7 +71,9 @@ async def run(browser, case, batch, pace=0):
     )
     page = await ctx.new_page()
     trace = Trace(root)
-    ex = Executor(Browser(page, root), trace)
+    url = (BASE / "tasks/quote/index.html").as_uri()
+    ex = Executor(Browser(page, root, expected_url=url), trace)
+    session = Session(ex)
     page.on(
         "download",
         lambda d: trace.emit("submit", plan_id=ex.plan, name=d.suggested_filename),
@@ -84,12 +95,12 @@ async def run(browser, case, batch, pace=0):
     )
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")
     try:
-        await page.goto((BASE / "tasks/quote/index.html").as_uri())
+        await page.goto(url)
         trace.emit("reset", scope="fresh_context")
-        await quote(ex, page, case, root, pace)
+        await quote(session, page, case, root, pace)
     finally:
         try:
-            await ex.release()
+            await session.close()
             await ctx.close()
         finally:
             trace.close()

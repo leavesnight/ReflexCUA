@@ -2,6 +2,8 @@ import csv
 import json
 from pathlib import Path
 
+from benchmarks.report import report
+
 
 def verify(root, changed):
     root = Path(root)
@@ -42,6 +44,7 @@ def verify(root, changed):
         "reason": errors,
         "evidence": actual,
         "stop_ms": stops,
+        "metrics": report(root),
     }
     (root / "verdict.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     return result

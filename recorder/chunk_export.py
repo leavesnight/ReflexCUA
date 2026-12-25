@@ -5,8 +5,14 @@ from pathlib import Path
 def export(path):
     """One training example per proposal. Preserve actual dispatch times and masks."""
     chunks = {}
+    frames = {}
+    held = set()
     for line in Path(path).read_text("utf8").splitlines():
         row = json.loads(line)
+        if row["type"] == "frame":
+            frames[row["frame_id"]] = row["path"]
+        if row["type"] == "cleanup":
+            held.discard(row["button"])
         if "chunk_id" not in row:
             continue
         cid = row["chunk_id"]
@@ -15,6 +21,9 @@ def export(path):
                 "chunk_id": cid,
                 "plan_id": row["plan_id"],
                 "frame_id": row["frame_id"],
+                "observation": frames.get(row["frame_id"]),
+                "held_before": sorted(held),
+                "source": "agent",
                 "mask": [0] * len(row["slices"]),
                 "events": [],
             }
@@ -24,6 +33,8 @@ def export(path):
             chunks[cid]["mask"][row["slice_id"]] = 1
         elif row["type"] == "chunk_end":
             chunk = chunks.pop(cid)
+            held = set(row["held_after"])
+            chunk["held_after"] = sorted(held)
             if row["stop_reason"] != "unknown":
                 chunk["stop_reason"] = row["stop_reason"]
                 yield chunk

@@ -1,6 +1,13 @@
 # ReflexCUA
 
-首轮本地联调，验证报价单改价、连续拖拽和打断。用固定测试策略代替模型，运行在独立的离线 Chromium 页面。只处理测试页面，不接管系统键鼠。
+ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电脑任务。报价和拖拽使用离线浏览器，Beacon 在独立的原生桌面上运行。默认无需模型，不占用日常桌面的鼠标键盘。
+
+| 任务 | 输入和控制 | 验收依据 |
+|---|---|---|
+| quote | 固定策略填写两项报价，提交前改口 | CSV、单次下载回执、旧计划被拒绝 |
+| motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
+| beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
+| bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
 
 ## 快速运行
 
@@ -13,6 +20,7 @@ uv run python -m unittest discover -s tests/contract -v
 uv run demo.py --repeat 5
 uv run demo.py --showcase
 uv run motion.py
+uv run beacon.py --seed 42
 ```
 
 首次运行需要联网下载依赖和浏览器。Linux 还需满足 Chromium 的系统库依赖。--showcase 只运行一次文本改价，在动作之间增加等待以方便观看，不能用来评测速度。
@@ -25,9 +33,17 @@ export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
 uv run playwright install ffmpeg
 ```
 
+## 原生窗口与虚拟机
+
+Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口所属进程并给任务画布发数字键，不切换日常桌面。Linux 需要 PATH 下的 Xvfb 和 xauth。每次创建单独的 X 显示器，限制在该显示器上使用 XTEST 点击。进程退出即清理。本任务只适配自带的 800 × 500 窗口。
+
+开启原生集成测试后再运行上方 unittest 命令。PowerShell 使用 `$env:REFLEX_NATIVE_TEST='1'`，Linux 使用 `export REFLEX_NATIVE_TEST=1`。默认跳过需要图形环境的这一项。
+
+在已有 VirtualBox 来宾内放好同版项目、依赖和 Xvfb。宿主执行 `uv run python vmcheck.py VM名称 --folder ReflexCUA --port 2222`，按需替换名称和目录。脚本只检查运行状态、本机 SSH 转发规则和来宾虚拟化标识，再运行固定测试集。SSH 需预先认证，目录参数为来宾用户主目录的一级子目录。脚本不启动虚拟机，不改快照和转发配置。
+
 ## 看结果
 
-输出按 `runs/<平台>/<任务>/<批次>/` 存放。平台为 windows、linux 或 macos，任务为 quote 或 motion。两端演示成片统一存放在 `runs/reports/videos/`。
+输出按 `runs/<平台>/<任务>/<批次>/` 存放。两端演示成片可集中存放在 `runs/reports/videos/`，不随 Git 分发。
 
 - 默认调试只保留当前平台和任务最近一次成功的 `latest/`。失败时保留上一次成功结果，临时批次自动清理。不要把其他文件放进 latest。
 - 正式采集用 `uv run demo.py --repeat 5 --collect` 或 `uv run motion.py --collect`。每次创建独立的 capture 批次，失败时也保留现场。`--showcase` 自动归档。历史验收和演示素材分别用 acceptance 和 showcase 前缀保存。
@@ -35,7 +51,8 @@ uv run playwright install ffmpeg
 - 报价单每轮新建浏览器上下文，模拟点击和输入。正常 A=90、B=180，打断后 A=85、B=180。最后一个 wrong 用例故意提交旧价，只有验证器准确拒绝它，整批才通过。
 - 查看 runs 下对应批次的 summary.json。每次运行有 manifest.json、events.jsonl、frames、screen.mp4、artifacts/quote.csv 和 verdict.json。视频只录测试页。stop_ms 是脚本打断送达至停止确认的耗时，不含语音与识别。报价单在两步之间打断。
 - 拖拽演示预测 200 ms 共 6 片，约 80 ms 后请求停止。实际片数取决于调度。stop、replay、full 分别保存中断、回放和完整执行的帧与日志。motion.jsonl 来自画布收到的指针事件，时间从首次按下算起。chunks.jsonl 的 mask 只标记派发得到适配器确认的片，清理松键单记。回放结束释放仍持有的按钮，逐点比较画布路径。
-- 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只采集画布拖动，不采集全局输入。与执行日志使用独立时钟，尚未对齐音视频。运行产物默认不提交。
+- 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只有画布拖动期间才记录位移、滚轮和 WASD。用 `uv run python -m recorder.windows motion.jsonl --source human` 导出按时间切分的样本。手工导入时由采集人如实指定来源。画布自身时钟与执行器分开，不能直接跨时钟相减。
+- Beacon 输出独立的 screen.mp4、frames、manifest.json、events.jsonl、receipt.json 和 verdict.json。用 `uv run python -m benchmarks.report runs/windows/beacon/latest` 复算指标。采集与编码独立运行，视频为固定帧率，精确时间对齐以 video_frame.capture_ms 为准。
 
 ## 接口与边界
 
@@ -43,4 +60,4 @@ uv run playwright install ffmpeg
 
 测试框架负责页面初始化、截图、下载和清理。策略侧只提交键鼠动作，浏览器适配器用 Playwright 键鼠接口。当前是同进程测试夹具，不能隔离不可信 Agent。浏览器回执只表明调用完成，任务结果还需单独验收。禁止接入真实账号或敏感页面。
 
-下一步接 Windows 原生桌面和 VirtualBox Ubuntu 来宾适配器，复用同一测试集。进程隔离、系统级连续键鼠采集、语音、模型路由和 DeepSeek 尚未实现。
+详细协议、模型接入和验收范围见 [实现指南](docs/CUA.md)。目前未接入商业游戏、系统级录音、真实语音识别、macOS 原生桌面和自动快照恢复。

@@ -107,3 +107,20 @@ class Contract(IsolatedAsyncioTestCase):
         self.assertTrue(self.ex.stop.is_set())
         self.trace.close()
         self.assertEqual(list(export(self.path)), [])
+
+    async def test_observation_failure_releases(self):
+        async def fault(path):
+            raise OSError("surface gone")
+
+        self.fake.capture = fault
+        with self.assertRaises(OSError):
+            await self.ex.step(1, 1, [Slice(0, "down", "left")])
+        self.assertEqual(self.fake.sent, [("down", "left"), ("up", "left")])
+        self.assertTrue(self.ex.stop.is_set())
+
+    async def test_reject_whole_block_before_dispatch(self):
+        with self.assertRaises(ValueError):
+            await self.ex.step(
+                1, 1, [Slice(0, "down", "left"), Slice(30, "up", "right")]
+            )
+        self.assertEqual(self.fake.sent, [])

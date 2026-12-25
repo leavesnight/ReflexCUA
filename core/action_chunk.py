@@ -26,6 +26,8 @@ def validate(actions):
         v = s.value
         match s.op:
             case "move" | "click":
+                if type(v) not in (list, tuple) or len(v) != 2:
+                    raise ValueError("coordinates required")
                 x, y = v
                 pixel(x, 1001)
                 pixel(y, 1001)

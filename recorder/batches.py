@@ -10,8 +10,8 @@ from uuid import uuid4
 
 
 @contextmanager
-def batch_dir(base: Path, task: str, collect: bool = False):
-    if task not in ("quote", "motion"):
+def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
+    if task not in ("quote", "motion", "beacon", "bridge"):
         raise ValueError("Unknown task")
     system = platform.system().lower()
     parent = base / "runs" / ("macos" if system == "darwin" else system) / task
@@ -20,6 +20,7 @@ def batch_dir(base: Path, task: str, collect: bool = False):
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         batch = parent / f"capture-{stamp}-{uuid4().hex[:10]}"
         batch.mkdir()
+        print(batch, flush=True, file=output)
         yield batch
         return
 
@@ -49,4 +50,4 @@ def batch_dir(base: Path, task: str, collect: bool = False):
             raise
         if old.exists():
             shutil.rmtree(old)
-        print(latest, flush=True)
+        print(latest, flush=True, file=output)

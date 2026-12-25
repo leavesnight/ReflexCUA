@@ -1,0 +1,101 @@
+"""Only the caller may commit. Planners receive immutable observations."""
+
+import asyncio
+from contextlib import suppress
+from enum import Enum
+from time import perf_counter
+
+
+class Result(Enum):
+    OK = "success"
+    MISS = "confirmed_no_effect"
+    RECOVER = "needs_recovery"
+    UNKNOWN = "unknown"
+
+
+class Paused(RuntimeError):
+    pass
+
+
+class Router:
+    def __init__(self, trace, planners, budget_s=3):
+        self.log = trace
+        self.planners = planners
+        self.start = 1
+        self.streak = 0
+        self.budget = budget_s
+
+    async def choose(self, level, scene, excluded):
+        started = perf_counter()
+        try:
+            tile = await self.planners[level](scene, frozenset(excluded))
+        except (ValueError, TimeoutError, OSError) as exc:
+            self.log.emit("planner_error", level=level, error=type(exc).__name__)
+            tile = None
+        self.log.emit(
+            "candidate",
+            level=level,
+            tile=tile,
+            elapsed_ms=(perf_counter() - started) * 1000,
+        )
+        return tile
+
+    async def route(
+        self, scene, inspect, commit, *, retry_safe=False, speculate=False, recover=None
+    ):
+        async with asyncio.timeout(self.budget):
+            return await self._route(
+                scene, inspect, commit, retry_safe, speculate, recover
+            )
+
+    async def _route(self, scene, inspect, commit, retry_safe, speculate, recover):
+        pending = None
+        excluded = set()
+        if retry_safe and speculate and self.start < 3:
+            self.log.emit("preplan", level=3)
+            pending = asyncio.create_task(self.choose(3, scene, ()))
+        try:
+            if pending:
+                await asyncio.sleep(0)
+            for level in range(self.start, 4):
+                if level == 3 and pending:
+                    tile = await pending
+                    if tile in excluded:
+                        tile = await self.choose(level, scene, excluded)
+                else:
+                    tile = await self.choose(level, scene, excluded)
+                if tile is None:
+                    continue
+                if type(tile) is not int or not 0 <= tile < 8 or tile in excluded:
+                    raise Paused("invalid candidate")
+                if await inspect() != scene:
+                    raise Paused("stale observation")
+                result = await commit(level, tile)
+                self.log.emit("outcome", level=level, tile=tile, result=result.value)
+                if result == Result.OK:
+                    self.streak = self.streak + 1 if level == self.start else 0
+                    # Abstaining on a frame is not a failed attempt.
+                    self.start = level if excluded else self.start
+                    if self.streak >= 1 and level > 1:
+                        self.start -= 1
+                        self.streak = 0
+                    self.log.emit("next_level", level=self.start)
+                    return level
+                if not retry_safe or result not in (Result.MISS, Result.RECOVER):
+                    raise Paused("check receipt before retry")
+                if result == Result.RECOVER and (
+                    recover is None or not await recover()
+                ):
+                    raise Paused("rollback failed")
+                if await inspect() != scene:
+                    raise Paused("recovery mismatch")
+                excluded.add(tile)
+                self.streak = 0
+            raise Paused("no verified candidate")
+        finally:
+            if pending:
+                if not pending.done():
+                    pending.cancel()
+                    self.log.emit("cancel_preplan", level=3)
+                with suppress(asyncio.CancelledError):
+                    await pending

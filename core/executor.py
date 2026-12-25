@@ -25,6 +25,7 @@ class Executor:
         self.plan = 1
         self.frame = 0
         self.held = set()
+        self.pending_speech = set()
         self.stop = asyncio.Event()
         self.lock = asyncio.Lock()
         self.chunk = 0
@@ -166,6 +167,10 @@ class Executor:
                             pass
                     if self.stop.is_set():
                         reason = "interrupt"
+                        break
+                    if self.pending_speech and s.op not in ("wait", "up", "keyup"):
+                        reason = "pending_speech"
+                        self.stop.set()
                         break
                     if self.plan != plan_id or self.frame != frame_id:
                         self.stop.set()

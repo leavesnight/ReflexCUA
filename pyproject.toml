@@ -8,6 +8,7 @@ dependencies = [
     "pillow>=11",
     "python-xlib>=0.33 ; sys_platform == 'linux'",
     "pywin32>=308 ; sys_platform == 'win32'",
+    "httpx==0.28.1",
 ]
 
 [dependency-groups]

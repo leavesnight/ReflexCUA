@@ -51,6 +51,7 @@ async def run(
     delay_ms=0,
     pace=0,
     video=True,
+    endpoint=None,
 ):
     if case not in CASES:
         raise ValueError("unknown scenario")
@@ -63,6 +64,7 @@ async def run(
         case=case,
         target=target,
         video=video,
+        backend="loopback-sse" if endpoint else "pixel",
         speculate=speculate,
         delay_ms=delay_ms,
         pace=pace,
@@ -73,7 +75,14 @@ async def run(
             if case == "stop" and stage == "rollback":
                 await session.interrupt("停止")
 
-        agent = Rename(session, root, delay_ms=delay_ms, pace=pace, before=control)
+        agent = Rename(
+            session,
+            root,
+            delay_ms=delay_ms,
+            pace=pace,
+            before=control,
+            endpoint=endpoint,
+        )
         await asyncio.sleep(pace)
         trace.emit("begin")
         try:
@@ -108,6 +117,9 @@ async def main(batch, args):
                     speculate=not args.serial,
                     delay_ms=args.delay_ms,
                     pace=0.85 if args.showcase else 0,
+                    endpoint=(args.local_model, args.port)
+                    if args.local_model
+                    else None,
                 )
                 print(result, flush=True)
                 results.append(result)
@@ -126,9 +138,15 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--collect", action="store_true")
     parser.add_argument("--serial", action="store_true")
+    parser.add_argument(
+        "--local-model", help="OpenAI-compatible loopback streaming model ID"
+    )
+    parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--delay-ms", type=int, default=0, help="Simulated L3 latency")
     parser.add_argument("--showcase", action="store_true")
     args = parser.parse_args()
+    if args.local_model and args.delay_ms:
+        parser.error("choose a real endpoint or simulated delay")
     if not 0 <= args.delay_ms <= 3500:
         parser.error("delay must be 0-3500 ms")
     with batch_dir(BASE, "rename", args.collect) as batch:

@@ -14,16 +14,26 @@ from playwright.async_api import async_playwright
 from adapters.browser import SIZE, Browser
 from core.executor import Executor
 from core.session import Session
+from inference.action_dsl import Decoder, bind
 from realtime.speech import SpeechGate
 from recorder.batches import batch_dir
 from recorder.input_stream import Trace
 
 
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key")
+    return result
+
+
 class Bridge:
-    def __init__(self, session, root):
+    def __init__(self, session, root, *, agent_only=False):
         self.session = session
         self.gate = SpeechGate(session)
         self.root = root
+        self.sequence = 0
+        self.agent_only = agent_only
 
     def observation(self):
         ex = self.session.ex
@@ -31,6 +41,10 @@ class Bridge:
             "frame_id": ex.frame,
             "plan_id": ex.plan,
             "owner": self.session.owner,
+            "goal_epoch": self.session.epoch,
+            "timestamp_ms": ex.frame_ms,
+            "next_sequence": self.sequence + 1,
+            "pending_speech": bool(self.session.pending_speech),
             "paused": ex.stop.is_set(),
             "width": SIZE["width"],
             "height": SIZE["height"],
@@ -44,9 +58,42 @@ class Bridge:
         if type(row) is not dict or len(row) != 1:
             raise ValueError("one command required")
         op, arg = next(iter(row.items()))
+        if self.agent_only and op not in ("step", "observe", "dsl"):
+            raise PermissionError("supervisor control")
         info = {}
         if op == "step":
             info = await self.session.step(arg)
+        elif op == "dsl":
+            if (
+                not isinstance(arg, dict)
+                or set(arg) != {"seq", "plan_id", "frame_id", "line"}
+                or any(
+                    type(arg[key]) is not int for key in ("seq", "plan_id", "frame_id")
+                )
+                or type(arg["line"]) is not str
+                or arg["seq"] != self.sequence + 1
+            ):
+                raise ValueError("invalid DSL envelope or sequence")
+            ex = self.session.ex
+            if (
+                ex.stop.is_set()
+                or self.session.owner != "agent"
+                or ex.plan != arg["plan_id"]
+                or ex.frame != arg["frame_id"]
+                or ex.frame_plan != ex.plan
+            ):
+                raise PermissionError("stale DSL context")
+            decoder = Decoder(ex.policy, max_lines=1)
+            commands = decoder.feed(arg["line"].encode("utf8"))
+            decoder.finish()
+            action = commands[0][1]
+            self.sequence += 1
+            if action is None:
+                info = {"status": "VERIFY_REQUIRED"}
+            else:
+                info = await self.session.step(
+                    bind(action, arg["plan_id"], arg["frame_id"])
+                )
         elif op == "observe" and arg is True:
             if not self.session.ex.stop.is_set():
                 await self.session.ex.observe()
@@ -64,11 +111,19 @@ class Bridge:
                 raise ValueError("invalid transcription")
             info["intent"] = await self.gate.accept(**arg)
         elif op == "interrupt" and arg in ("pause", "takeover"):
-            await self.session.interrupt(arg, "operator", arg == "takeover")
-        elif op == "resume" and arg in ("continue", "human_release"):
+            info = await self.session.interrupt(arg, "operator", arg == "takeover")
+        elif op == "resume" and arg in (
+            "continue",
+            "human_release",
+            "new_goal",
+            "human_release_new_goal",
+        ):
             if not self.session.ex.stop.is_set():
                 raise ValueError("not paused")
-            await self.session.resume(human_release=arg == "human_release")
+            await self.session.resume(
+                human_release=arg.startswith("human_release"),
+                new_goal=arg.endswith("new_goal"),
+            )
         else:
             raise ValueError("unsupported request")
         return {**info, **self.observation()}
@@ -98,11 +153,11 @@ async def supervise(bridge, read, write):
                 write({"id": index, "error": "line too long"})
                 break
             try:
-                request = json.loads(line)
+                request = json.loads(line, object_pairs_hook=unique_object)
             except (ValueError, RecursionError):
                 write({"id": index, "error": "invalid JSON"})
                 continue
-            if request == {"close": True}:
+            if request == {"close": True} and isinstance(request["close"], bool):
                 break
             if (
                 pending
@@ -114,7 +169,7 @@ async def supervise(bridge, read, write):
             ):
                 write({"id": index, "error": "busy"})
                 continue
-            if isinstance(request, dict) and "step" in request:
+            if isinstance(request, dict) and ("step" in request or "dsl" in request):
                 pending = asyncio.create_task(respond(index, request))
                 await asyncio.sleep(0)
             else:
@@ -125,7 +180,21 @@ async def supervise(bridge, read, write):
             await pending
 
 
-async def serve(root):
+async def buffered(bridge, read, send):
+    """Keep a slow supervisor's stdout away from the urgent control path."""
+    output = asyncio.Queue(maxsize=16)
+
+    async def drain():
+        while (obj := await output.get()) is not None:
+            await asyncio.to_thread(send, obj)
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(drain())
+        await supervise(bridge, read, output.put_nowait)
+        await output.put(None)
+
+
+async def serve(root, agent_only=False):
     (root / "frames").mkdir()
     url = (Path(__file__).resolve().parent / "tasks/quote/index.html").as_uri()
     async with async_playwright() as p:
@@ -136,7 +205,7 @@ async def serve(root):
             await page.goto(url)
             ex = Executor(Browser(page, root, expected_url=url), trace)
             await ex.observe()
-            bridge = Bridge(Session(ex), root)
+            bridge = Bridge(Session(ex), root, agent_only=agent_only)
 
             async def read():
                 return await asyncio.to_thread(sys.stdin.buffer.readline, 65537)
@@ -144,7 +213,7 @@ async def serve(root):
             def send(obj):
                 print(json.dumps(obj, separators=(",", ":")), flush=True)
 
-            await supervise(bridge, read, send)
+            await buffered(bridge, read, send)
         finally:
             trace.close()
             await browser.close()
@@ -153,8 +222,11 @@ async def serve(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--collect", action="store_true")
+    parser.add_argument(
+        "--agent-only", action="store_true", help="Disable supervisor commands on stdin"
+    )
     args = parser.parse_args()
     with batch_dir(
         Path(__file__).resolve().parent, "bridge", args.collect, output=sys.stderr
     ) as batch:
-        asyncio.run(serve(batch))
+        asyncio.run(serve(batch, args.agent_only))

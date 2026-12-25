@@ -2,14 +2,17 @@
 
 import asyncio
 
-from core.action_chunk import Slice
+from core.action_chunk import RENAME, Slice
 from core.router import Paused, Result, Router
+from inference.stream import first_action
 from perception.rename import OLD, SIZE, TOOLS, read_scene
 from perception.roi import Vision
 
 
 class Rename:
-    def __init__(self, session, root, *, pace=0, delay_ms=0, before=None):
+    def __init__(
+        self, session, root, *, pace=0, delay_ms=0, before=None, endpoint=None
+    ):
         self.session = session
         self.ex = session.ex
         self.log = self.ex.log
@@ -18,6 +21,7 @@ class Rename:
         self.before = before
         self.epoch = session.epoch
         self.attempt = 0
+        self.endpoint = endpoint
 
     def check(self):
         if (
@@ -56,6 +60,34 @@ class Rename:
         return 1 if scene.legacy else None
 
     async def fallback(self, scene, excluded):
+        if self.endpoint is not None:
+            entries = []
+            points = {}
+            for i, region in enumerate(TOOLS):
+                coords = tuple(round(n) for n in region.project(500, 500, SIZE))
+                points[coords] = i
+                entries.append(
+                    {
+                        "instruction": f"C {coords[0]} {coords[1]}",
+                        "color": "blue" if i in scene.edits else "gray",
+                    }
+                )
+            features = {
+                "goal": "Activate the blue rename control. Other controls are gray.",
+                "candidates": entries,
+            }
+            action = await first_action(
+                *self.endpoint, features, RENAME, stop=self.ex.stop, timeout=8
+            )
+            if action is None:
+                return None
+            if (
+                action.op != "click"
+                or action.value not in points
+                or scene.edits != (points[action.value],)
+            ):
+                raise ValueError("planner and visual guard disagree")
+            return points[action.value] + 2
         # A read-only visual baseline with configurable, explicitly artificial latency.
         await asyncio.sleep(self.delay_ms / 1000)
         return scene.edits[0] + 2 if len(scene.edits) == 1 else None

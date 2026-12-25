@@ -1,10 +1,12 @@
+import asyncio
 import json
 import tempfile
+import threading
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock
 
-from bridge import Bridge, supervise
+from bridge import Bridge, buffered, supervise
 from core.executor import Executor
 from core.session import Session
 
@@ -22,6 +24,61 @@ class Fake:
 
 
 class Protocol(IsolatedAsyncioTestCase):
+    async def test_slow_stdout_does_not_delay_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frames").mkdir()
+            device = Fake(root)
+            ex = Executor(device, Mock(now=Mock(return_value=1)))
+            await ex.observe()
+            bridge = Bridge(Session(ex), root)
+            start = threading.Event()
+            release = threading.Event()
+            responses = []
+            requests = iter(
+                [
+                    b'{"step":{"plan_id":1,"frame_id":1,"actions":[{"op":"click","at_ms":700,"value":[500,655]}]}}',
+                    b'{"interrupt":"pause"}',
+                    b'{"close":true}',
+                ]
+            )
+
+            async def read():
+                await asyncio.to_thread(start.wait, 2)
+                return next(requests)
+
+            def write(obj):
+                start.set()
+                release.wait(2)
+                responses.append(obj)
+
+            task = asyncio.create_task(buffered(bridge, read, write))
+            try:
+                await asyncio.wait_for(ex.stop.wait(), 0.5)
+                self.assertFalse(device.sent)
+            finally:
+                release.set()
+                await task
+            self.assertEqual({r["id"] for r in responses}, {0, 1, 2})
+
+    async def test_agent_surface(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frames").mkdir()
+            device = Fake(root)
+            ex = Executor(device, Mock(now=Mock(return_value=1)))
+            await ex.observe()
+            bridge = Bridge(Session(ex), root, agent_only=True)
+            for cmd in [
+                {"interrupt": "pause"},
+                {"resume": "new_goal"},
+                {"asr": {}},
+                {"exec": {}},
+            ]:
+                with self.assertRaises(PermissionError):
+                    await bridge.request(cmd)
+            self.assertIn("png_base64", await bridge.request({"observe": True}))
+
     async def test_inflight_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

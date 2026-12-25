@@ -41,11 +41,17 @@ class Session:
         self.owner = "agent"
         self.epoch = 0
         self.closed = False
+        self.pending_speech = executor.pending_speech
+        self.cancelled = False
 
     async def step(self, request):
         actions = decode(request, self.ex.policy)
         if self.closed or self.owner != "agent":
             raise PermissionError("no agent control")
+        if self.pending_speech and any(
+            a.op not in ("wait", "up", "keyup") for a in actions
+        ):
+            raise PermissionError("speech unresolved")
         start = self.ex.log.now()
         count = await self.ex.step(request["plan_id"], request["frame_id"], actions)
         stopped = self.ex.stop.is_set()
@@ -80,19 +86,22 @@ class Session:
             receipt = await self.ex.interrupt(text, source)
         return receipt
 
-    async def resume(self, *, human_release=False):
+    async def resume(self, *, human_release=False, new_goal=False):
         if (
             self.closed
+            or self.pending_speech
+            or (self.cancelled and not new_goal)
             or not self.ex.stop.is_set()
             or (self.owner == "human" and not human_release)
         ):
-            raise PermissionError("human release required")
+            raise PermissionError("unresolved speech, cancelled goal or human control")
         epoch = self.epoch
         frame = await self.ex.resume()
         if self.epoch != epoch:
             self.ex.stop.set()
             raise RuntimeError("interrupted during handoff")
         self.owner = "agent"
+        self.cancelled = False
         self.ex.log.emit("ownership", owner=self.owner, epoch=epoch)
         return frame
 

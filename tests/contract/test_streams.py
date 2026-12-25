@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
@@ -11,6 +12,37 @@ from recorder.windows import windows
 
 
 class Streams(IsolatedAsyncioTestCase):
+    async def test_already_queued_submit_blocked(self):
+        device = AsyncMock()
+        ex = Executor(device, Mock(now=Mock(return_value=1)))
+        await ex.observe()
+        session = Session(ex)
+        gate = SpeechGate(session)
+        op = asyncio.create_task(
+            session.step(
+                {
+                    "frame_id": 1,
+                    "plan_id": 1,
+                    "actions": [{"op": "hotkey", "value": "Enter", "at_ms": 50}],
+                }
+            )
+        )
+        await asyncio.sleep(0)
+        await gate.accept(1, "改成", final=False, speaker="user")
+        self.assertEqual((await op)["executed_count"], 0)
+        device.send.assert_not_awaited()
+        await gate.accept(1, "改成蓝色", final=True, speaker="user")
+        await session.resume()
+        self.assertEqual(
+            await gate.accept(2, "嗯，对", final=True, speaker="user"), "backchannel"
+        )
+        await gate.accept(3, "我来", final=False, speaker="user")
+        await gate.accept(3, "我来操作", final=True, speaker="user")
+        self.assertEqual(session.owner, "human")
+        self.assertEqual(session.epoch, 2)
+        await session.resume(human_release=True)
+        await session.close()
+
     async def test_voice(self):
         adapter = AsyncMock()
         s = Session(Executor(adapter, Mock()))

@@ -16,6 +16,7 @@ from core.executor import Executor
 from core.session import Session
 from inference.action_dsl import Decoder, bind
 from realtime.speech import SpeechGate
+from realtime.stdio import Lines, PipeWorker, write_message
 from recorder.batches import batch_dir
 from recorder.input_stream import Trace
 
@@ -30,7 +31,7 @@ def unique_object(pairs):
 class Bridge:
     def __init__(self, session, root, *, agent_only=False):
         self.session = session
-        self.gate = SpeechGate(session)
+        self.gate = SpeechGate(session, keep_text=False)
         self.root = root
         self.sequence = 0
         self.agent_only = agent_only
@@ -46,6 +47,7 @@ class Bridge:
             "next_sequence": self.sequence + 1,
             "pending_speech": bool(self.session.pending_speech),
             "paused": ex.stop.is_set(),
+            "reset_required": bool(ex.faulted),
             "width": SIZE["width"],
             "height": SIZE["height"],
         }
@@ -107,6 +109,7 @@ class Bridge:
                 or type(arg["final"]) is not bool
                 or type(arg["text"]) is not str
                 or len(arg["text"]) > 256
+                or any(0xD800 <= ord(c) <= 0xDFFF for c in arg["text"])
             ):
                 raise ValueError("invalid transcription")
             info["intent"] = await self.gate.accept(**arg)
@@ -129,7 +132,35 @@ class Bridge:
         return {**info, **self.observation()}
 
 
-async def supervise(bridge, read, write):
+async def supervise(bridge, read, write, *, hold_timeout=2.0):
+    """Expire unattended cross-chunk holds, even with a stalled reader."""
+    renewed = asyncio.Event()
+    session = bridge.session
+    ex = session.ex
+
+    async def watch():
+        while True:
+            await renewed.wait()
+            renewed.clear()
+            if not ex.held or ex.stop.is_set():
+                continue
+            try:
+                async with asyncio.timeout(hold_timeout):
+                    await renewed.wait()
+            except TimeoutError:
+                if ex.held and not session.closed and not ex.stop.is_set():
+                    await session.interrupt("unattended input", "system")
+                    write({"id": None, "event": "hold_expired", **bridge.observation()})
+
+    async with asyncio.TaskGroup() as group:
+        watchdog = group.create_task(watch())
+        try:
+            await dispatch(bridge, read, write, renewed, group)
+        finally:
+            watchdog.cancel()
+
+
+async def dispatch(bridge, read, write, renewed, group):
     """Answer controls during an outstanding step. Only one step may be active."""
     write({"id": 0, **bridge.observation()})
     pending = None
@@ -141,8 +172,17 @@ async def supervise(bridge, read, write):
             write({"id": index, "error": str(error)})
         except (RuntimeError, OSError, BrowserError) as error:
             await bridge.session.interrupt("request failed", "system")
-            write({"id": index, "error": type(error).__name__, "paused": True})
+            write(
+                {
+                    "id": index,
+                    "error": type(error).__name__,
+                    "paused": True,
+                    "reset_required": bool(bridge.session.ex.faulted),
+                }
+            )
         else:
+            if answer.get("status") == "ACK":
+                renewed.set()
             write({"id": index, **answer})
 
     try:
@@ -169,29 +209,36 @@ async def supervise(bridge, read, write):
             ):
                 write({"id": index, "error": "busy"})
                 continue
-            if isinstance(request, dict) and ("step" in request or "dsl" in request):
-                pending = asyncio.create_task(respond(index, request))
+            if isinstance(request, dict) and set(request).intersection(
+                {"step", "dsl", "observe", "resume"}
+            ):
+                pending = group.create_task(respond(index, request))
                 await asyncio.sleep(0)
             else:
                 await respond(index, request)
     finally:
         await bridge.session.close()
-        if pending:
+        if pending and not pending.done():
             await pending
 
 
-async def buffered(bridge, read, send):
+async def buffered(bridge, read, send, *, output_timeout=3.0):
     """Keep a slow supervisor's stdout away from the urgent control path."""
     output = asyncio.Queue(maxsize=16)
+    writer = PipeWorker(send)
 
     async def drain():
         while (obj := await output.get()) is not None:
-            await asyncio.to_thread(send, obj)
+            async with asyncio.timeout(output_timeout):
+                await writer(obj)
 
-    async with asyncio.TaskGroup() as group:
-        group.create_task(drain())
-        await supervise(bridge, read, output.put_nowait)
-        await output.put(None)
+    try:
+        async with asyncio.TaskGroup() as group:
+            group.create_task(drain())
+            await supervise(bridge, read, output.put_nowait)
+            await output.put(None)
+    finally:
+        writer.close()
 
 
 async def serve(root, agent_only=False):
@@ -207,13 +254,13 @@ async def serve(root, agent_only=False):
             await ex.observe()
             bridge = Bridge(Session(ex), root, agent_only=agent_only)
 
-            async def read():
-                return await asyncio.to_thread(sys.stdin.buffer.readline, 65537)
-
-            def send(obj):
-                print(json.dumps(obj, separators=(",", ":")), flush=True)
-
-            await buffered(bridge, read, send)
+            reader = PipeWorker(Lines(sys.stdin.fileno()).read)
+            try:
+                await buffered(
+                    bridge, reader, lambda obj: write_message(sys.stdout.fileno(), obj)
+                )
+            finally:
+                reader.close()
         finally:
             trace.close()
             await browser.close()

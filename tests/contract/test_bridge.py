@@ -24,6 +24,86 @@ class Fake:
 
 
 class Protocol(IsolatedAsyncioTestCase):
+    async def test_full_response_queue_still_closes_and_releases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frames").mkdir()
+            device = Fake(root)
+            ex = Executor(device, Mock(now=Mock(return_value=1)))
+            await ex.observe()
+            session = Session(ex)
+            msg = asyncio.Queue()
+            release = threading.Event()
+
+            def block(obj):
+                release.wait(3)
+
+            await msg.put(
+                b'{"step":{"plan_id":1,"frame_id":1,"actions":[{"op":"down","at_ms":0,"value":"left"}]}}'
+            )
+            for _ in range(32):
+                await msg.put(b'{"invalid":true}')
+            try:
+                with self.assertRaises(ExceptionGroup) as raised:
+                    async with asyncio.timeout(2):
+                        await buffered(Bridge(session, root), msg.get, block)
+                self.assertIsNotNone(raised.exception.subgroup(asyncio.QueueFull))
+                self.assertTrue(session.closed)
+                self.assertFalse(ex.held)
+                self.assertEqual(device.sent, [("down", "left"), ("up", "left")])
+            finally:
+                release.set()
+
+    async def test_idle_hold_expires_even_if_stream_stays_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frames").mkdir()
+            device = Fake(root)
+            ex = Executor(device, Mock(now=Mock(return_value=1)))
+            await ex.observe()
+            msg = asyncio.Queue()
+            replies = asyncio.Queue()
+            bridge = Bridge(Session(ex), root)
+            task = asyncio.create_task(
+                supervise(bridge, msg.get, replies.put_nowait, hold_timeout=0.08)
+            )
+            try:
+                async with asyncio.timeout(2):
+                    await replies.get()
+                    await msg.put(
+                        b'{"step":{"plan_id":1,"frame_id":1,"actions":[{"op":"down","at_ms":0,"value":"left"}]}}'
+                    )
+                    self.assertEqual((await replies.get())["status"], "ACK")
+                    event = await replies.get()
+                    self.assertEqual(event["event"], "hold_expired")
+                    self.assertIsNone(event["id"])
+                    self.assertNotIn("png_base64", event)
+                    self.assertTrue(event["paused"])
+                    self.assertEqual(ex.plan, 2)
+                    self.assertEqual(device.sent, [("down", "left"), ("up", "left")])
+                    self.assertFalse(ex.held)
+            finally:
+                await msg.put(b"")
+                await task
+
+    async def test_disconnect_releases_immediately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "frames").mkdir()
+            device = Fake(root)
+            ex = Executor(device, Mock(now=Mock(return_value=1)))
+            await ex.observe()
+            bridge = Bridge(Session(ex), root)
+            msg = asyncio.Queue()
+            await msg.put(
+                b'{"step":{"plan_id":1,"frame_id":1,"actions":[{"op":"down","at_ms":0,"value":"left"}]}}'
+            )
+            await msg.put(b"")
+            async with asyncio.timeout(1):
+                await supervise(bridge, msg.get, Mock())
+            self.assertTrue(bridge.session.closed)
+            self.assertEqual(device.sent, [("down", "left"), ("up", "left")])
+
     async def test_slow_stdout_does_not_delay_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

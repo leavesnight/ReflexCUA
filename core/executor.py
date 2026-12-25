@@ -1,4 +1,5 @@
 import asyncio
+import math
 from dataclasses import asdict
 
 from core.action_chunk import QUOTE, Slice, validate
@@ -19,7 +20,17 @@ def _transition(held, action):
 
 
 class Executor:
-    def __init__(self, adapter, trace, *, policy=QUOTE):
+    def __init__(
+        self, adapter, trace, *, policy=QUOTE, send_timeout=1.0, capture_timeout=3.0
+    ):
+        if any(
+            type(t) not in (int, float) or not math.isfinite(t) or t <= 0
+            for t in (send_timeout, capture_timeout)
+        ):
+            raise ValueError("positive finite adapter deadlines required")
+        self.send_timeout = send_timeout
+        self.capture_timeout = capture_timeout
+        self.faulted = None
         self.adapter, self.log = adapter, trace
         self.policy = policy
         self.plan = 1
@@ -31,6 +42,22 @@ class Executor:
         self.chunk = 0
         self.frame_plan = None
         self.frame_ms = None
+
+    async def _io(self, kind, method, *args):
+        timeout = self.capture_timeout if kind == "capture" else self.send_timeout
+        try:
+            async with asyncio.timeout(timeout):
+                return await method(*args)
+        except BaseException as exc:
+            self.faulted = self.faulted or kind
+            self.stop.set()
+            self.log.emit(
+                "adapter_fault",
+                operation=kind,
+                error=type(exc).__name__,
+                plan_id=self.plan,
+            )
+            raise
 
     async def observe(self):
         async with self.lock:
@@ -47,7 +74,7 @@ class Executor:
         self.frame_plan = None
         path = f"frames/{self.frame:04}.png"
         self.frame_ms = self.log.now()
-        await self.adapter.capture(path)
+        await self._io("capture", self.adapter.capture, path)
         self.frame_plan = plan
         self.log.emit(
             "frame",
@@ -63,7 +90,9 @@ class Executor:
         for button in sorted(self.held):
             op = "keyup" if button.startswith("key:") else "up"
             try:
-                await self.adapter.send(op, button.removeprefix("key:"))
+                await self._io(
+                    "release", self.adapter.send, op, button.removeprefix("key:")
+                )
                 self.held.remove(button)
                 self.log.emit("cleanup", button=button, plan_id=self.plan)
             except Exception as exc:  # noqa: BLE001 - try every held input before failing
@@ -112,14 +141,18 @@ class Executor:
                 raise
 
     async def resume(self):
+        plan = self.plan
         async with self.lock:
-            plan = self.plan
+            if self.faulted:
+                raise RuntimeError("unconfirmed device state, reset required")
+            if not self.stop.is_set() or plan != self.plan or self.pending_speech:
+                raise RuntimeError("resume authorization expired")
             await self.release()
             frame = await self._capture()
-            if plan != self.plan:
+            if plan != self.plan or self.pending_speech:
                 raise RuntimeError("interrupted while resuming")
-            self.stop = asyncio.Event()
             self.log.emit("resume", plan_id=self.plan)
+            self.stop = asyncio.Event()
             return frame
 
     async def step(self, plan_id, frame_id, actions, late_ms=50, *, purpose="task"):
@@ -193,7 +226,7 @@ class Executor:
                         **ids,
                     )
                     if s.op != "wait":
-                        await self.adapter.send(s.op, s.value)
+                        await self._io("send", self.adapter.send, s.op, s.value)
                     if release is not None:
                         self.held.remove(release)
                     count += 1

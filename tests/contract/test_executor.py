@@ -118,6 +118,88 @@ class Contract(IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.sent, [("down", "left"), ("up", "left")])
         self.assertTrue(self.ex.stop.is_set())
 
+    async def test_send_deadline_retires_session(self):
+        self.ex.send_timeout = 0.035
+
+        async def hang(op, value):
+            self.fake.sent.append((op, value))
+            if op == "down":
+                await asyncio.Event().wait()
+
+        self.fake.send = hang
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(1):
+                await self.ex.step(
+                    1, 1, [Slice(0, "down", "left"), Slice(1, "move", (1, 2))]
+                )
+        self.assertEqual(self.ex.faulted, "send")
+        self.assertEqual(self.fake.sent, [("down", "left"), ("up", "left")])
+        self.assertFalse(self.ex.held)
+        with self.assertRaisesRegex(RuntimeError, "reset required"):
+            await self.ex.resume()
+        self.trace.close()
+        self.assertEqual(list(export(self.path)), [])
+
+    async def test_stuck_capture_during_interrupt(self):
+        self.ex.capture_timeout = 0.05
+
+        async def hang(path):
+            self.fake.ready.set()
+            await asyncio.Event().wait()
+
+        self.fake.capture = hang
+        task = asyncio.create_task(self.ex.step(1, 1, [Slice(0, "down", "left")]))
+        async with asyncio.timeout(1):
+            await self.fake.ready.wait()
+            await self.ex.interrupt("pause")
+            with self.assertRaises(TimeoutError):
+                await task
+        self.assertEqual(self.ex.faulted, "capture")
+        self.assertFalse(self.ex.held)
+        self.assertEqual(self.fake.sent[-1], ("up", "left"))
+
+    async def test_stuck_release_attempts_remaining_inputs(self):
+        self.ex.policy = CANVAS
+        self.ex.send_timeout = 0.025
+        await self.ex.step(1, 1, [Slice(0, "keydown", "w"), Slice(0, "down", "left")])
+
+        async def blocked(op, value):
+            self.fake.sent.append((op, value))
+            if value == "w":
+                await asyncio.Event().wait()
+
+        self.fake.send = blocked
+        with self.assertRaises(ExceptionGroup):
+            async with asyncio.timeout(1):
+                await self.ex.interrupt("pause")
+        self.assertEqual(self.ex.faulted, "release")
+        self.assertEqual(self.ex.held, {"key:w"})
+        self.assertEqual(self.fake.sent[-1], ("up", "left"))
+
+    async def test_queued_resume_must_not_override_takeover(self):
+        await self.ex.interrupt("pause")
+        async with self.ex.lock:
+            resume = asyncio.create_task(self.ex.resume())
+            await asyncio.sleep(0)
+            interrupt = asyncio.create_task(self.ex.interrupt("takeover"))
+            await asyncio.sleep(0)
+        with self.assertRaises(RuntimeError):
+            await resume
+        await interrupt
+        self.assertTrue(self.ex.stop.is_set())
+        self.assertEqual(self.ex.frame, 1)
+
+    async def test_speech_arriving_during_resume_keeps_input_frozen(self):
+        await self.ex.interrupt("pause")
+
+        async def capture(path):
+            self.ex.pending_speech.add(3)
+
+        self.fake.capture = capture
+        with self.assertRaises(RuntimeError):
+            await self.ex.resume()
+        self.assertTrue(self.ex.stop.is_set())
+
     async def test_reject_whole_block_before_dispatch(self):
         with self.assertRaises(ValueError):
             await self.ex.step(

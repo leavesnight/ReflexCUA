@@ -55,6 +55,9 @@ class Session:
         start = self.ex.log.now()
         count = await self.ex.step(request["plan_id"], request["frame_id"], actions)
         stopped = self.ex.stop.is_set()
+        if stopped and self.owner == "agent" and not self.closed:
+            self.owner = "paused"
+            self.ex.log.emit("ownership", owner=self.owner, epoch=self.epoch)
         if request["plan_id"] != self.ex.plan and count == 0:
             status = "STALE_PLAN"
         elif stopped:

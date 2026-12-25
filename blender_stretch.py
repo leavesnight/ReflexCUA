@@ -13,7 +13,7 @@ from core.executor import Executor
 from core.session import Session
 from realtime.frames import Feed
 from realtime.speech import SpeechGate
-from recorder.batches import batch_dir
+from recorder.batches import batch_dir, capture_tags
 from recorder.evidence import require
 from recorder.input_stream import Trace
 from tasks.blender.stretch import (
@@ -98,10 +98,11 @@ async def exercise(session, pace):
         await asyncio.sleep(pace)
 
     await wait_for(splash, timeout=45)
-    await asyncio.sleep(0.45)
-    await click(DISMISS)
-    await wait_for(lambda im: state(im)["view"] == "perspective")
     async with Feed(dev, ex.log, fps=8).record(dev.root / "screen.mp4"):
+        await asyncio.sleep(0.45)
+        await ex.observe()
+        await click(DISMISS)
+        await wait_for(lambda im: state(im)["view"] == "perspective")
         await asyncio.sleep(0.25 + pace)
         await click(TOP)
         await check("initial", "top")
@@ -160,6 +161,7 @@ async def run(root, exe, pace=0.1):
         "mode": "fixture",
         "adapter": "Win32 private desktop",
         "reset_scope": "fresh_profile_factory_startup",
+        **capture_tags(root),
     }
     (root / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
     trace = Trace(root)

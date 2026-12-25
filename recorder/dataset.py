@@ -195,6 +195,10 @@ def approved(root, meta, rows, verdict, blocks):
 def examples(root, *, audited=False):
     meta, rows, verdict = read_episode(root)
     require(
+        meta.get("capture_profile") != "duplex/1",
+        "use recorder.trajectory for duplex captures",
+    )
+    require(
         (meta.get("mode") == "gui_only") == audited,
         "cannot mix audited and fixture episodes",
     )

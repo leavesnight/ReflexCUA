@@ -145,6 +145,26 @@ Beacon 用进度条和八个目标区域的 RGB 样本判断状态。L1 按精�
 
 ## 4. 轨迹、语音与验收
 
+### 采集交付
+
+正式采集用 `--collect`。每条以 `trajectory.json` 为入口，包含目标及变更、逐步前后截图、原始像素、0–1000 整数坐标、动作回执和验收结果。视频从首帧计时，`timeline.json` 记录该帧在原始时钟上的偏移。只把动作前截图给策略。拖拽保留实际路径、取消位置和松键来源。
+
+```sh
+uv run python -m realtime.dialogue --prepare .local-tools/speech
+uv run --extra speech duplex.py --task quote --fixtures .local-tools/speech --asr MODEL --collect
+uv run --extra speech duplex.py --task blender_color --case before --blender EXE --fixtures .local-tools/speech --asr MODEL --collect
+uv run python -m recorder.trajectory EPISODE --verify
+uv run python -m recorder.playback_report EPISODE --output review.html --archive samples.zip
+```
+
+首条在安装慧慧、康康中文语音的 Windows 上执行一次，把生成目录复制给 Linux。报价用 1920×1080，Linux Blender 保留原生 1280×800，`before` 和 `after` 分别在点红色前后改口。`MODEL` 是 README 中的离线识别模型目录，`EXE` 是 Blender 可执行文件。回放可同时传多个样本目录。
+
+- 双轨联调用合成中文，插话经实时离线识别。只保存实际播放部分，视频有混音，`audio/` 下两条 WAV 与视频等长。四种发声状态按 10 ms 音量测量。默认不开麦，`--correction-wav` 会保存所给插话和转写。仅使用获准的音频。
+- 普通任务只录画面，缺音轨会标明。TodoMVC 可用 `visual.py --driver terminal --annotate --seed 42 --collect` 在决策时记录简短动作说明与自评。事后看图复核用 `--template form.json` 填表，再用 `--review form.json` 关联原始证据。两者分开标记。
+- 验收、分级与入训练集分开。改需求不等于操作失误。单条可评 A/B，C/D 要同条件八次结果。缺证据不补分。旧批次可用 `python -m recorder.inventory runs/windows runs/linux --historical --output history.jsonl` 只读整理。
+
+### 原始时钟与事件
+
 每个新会话在 clock.json 记录单调时钟起点。vmcheck 的 --clock 模式通过既有本机端口转发每 250 ms 发一次时间探针，保存宿主发出、来宾收到、来宾回复和宿主收到的四个时间戳。排除握手和高往返延迟样本，在至少 5 秒跨度上用间隔足够远的时间对估计漂移。误差取保留点的最大绝对拟合残差加该点半个网络往返时间的最大组合值。它是本次观测估计，不能保证区间内任意时刻的精度。暂停或重启虚拟机后要重新测量。浏览器页面内部时间不能直接套用这组参数。
 
 seq 是写入顺序，timestamp_ms 从本次运行的单调时钟起点计。prediction 记录建议，dispatch 和 ack 记录实际派发与平台调用完成，cleanup 单独记账。训练导出关联动作前截图。已取消片掩码为 0，结果未知的动作块不导出。pointer-windows.jsonl 按时间左闭右开切片，保留短按和跨窗按键状态。缺口和尾部截断不作为有效静止输入。

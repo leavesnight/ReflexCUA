@@ -3,10 +3,36 @@
 import platform
 import shutil
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+
+_TIMED = ContextVar("formal_capture_root", default=None)
+SCREEN_TASKS = {
+    "quote",
+    "gui_only",
+    "rename",
+    "motion",
+    "beacon",
+    "blender",
+    "blender_color",
+    "blender_stretch",
+}
+
+
+def collecting(root):
+    batch = _TIMED.get()
+    return batch is not None and Path(root).resolve().is_relative_to(batch)
+
+
+def capture_tags(root):
+    return (
+        {"capture_profile": "screen/1", "record_video": True}
+        if collecting(root)
+        else {}
+    )
 
 
 @contextmanager
@@ -22,6 +48,8 @@ def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
         "blender_color",
         "blender_stretch",
         "voice",
+        "duplex_quote",
+        "duplex_blender_color",
         "demonstrations",
         "todo_terminal",
         "todo_local",
@@ -37,7 +65,20 @@ def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
         batch = parent / f"capture-{stamp}-{uuid4().hex[:10]}"
         batch.mkdir()
         print(batch, flush=True, file=output)
-        yield batch
+        if task not in SCREEN_TASKS:
+            yield batch
+            return
+        token = _TIMED.set(batch.resolve())
+        try:
+            yield batch
+            from recorder.trajectory import publish
+
+            for manifest in sorted(batch.rglob("manifest.json")):
+                if not manifest.resolve().is_relative_to(batch.resolve()):
+                    raise ValueError("external capture manifest")
+                publish(manifest.parent)
+        finally:
+            _TIMED.reset(token)
         return
 
     latest = parent / "latest"

@@ -13,7 +13,7 @@ from core.session import Session
 from inference.action_dsl import bind
 from realtime.frames import Feed
 from realtime.speech import SpeechGate
-from recorder.batches import batch_dir
+from recorder.batches import batch_dir, capture_tags, collecting
 from recorder.evidence import require
 from recorder.input_stream import Trace
 from tasks.blender.material import (
@@ -39,7 +39,7 @@ def coords(px):
     return (px[0] * 1000 / 1279, px[1] * 1000 / 799)
 
 
-async def exercise(session, case, pace):
+async def exercise(session, case, pace, dialogue=None):
     ex = session.ex
     adapter = ex.adapter
 
@@ -123,18 +123,28 @@ async def exercise(session, case, pace):
     original = "red" if case == "after" else "neutral"
     await check("requested", original, True)
     old = ex.plan
-    gate = SpeechGate(session, keep_text=False)
-    async with asyncio.TaskGroup() as group:
-        if case == "before":
-            queued = group.create_task(
-                session.step(bind(Slice(750, "click", coords(RED)), old, ex.frame))
-            )
-            await asyncio.sleep(0.10)
-        kind = await gate.accept(1, "改成蓝色", speaker="user", final=True)
+    pending = (
+        bind(Slice(750, "click", coords(RED)), old, ex.frame)
+        if case == "before"
+        else None
+    )
+    if dialogue:
+        kind = await dialogue.correct(pending)
+    else:
+        gate = SpeechGate(session, keep_text=False)
+        async with asyncio.TaskGroup() as group:
+            if pending is not None:
+                queued = group.create_task(session.step(pending))
+                await asyncio.sleep(0.10)
+            kind = await gate.accept(1, "改成蓝色", speaker="user", final=True)
+            if collecting(adapter.root):
+                ex.log.emit(
+                    "goal", goal="改成蓝色", plan_id=ex.plan, source="script_text"
+                )
     require(
         kind == "correction" and session.owner == "paused", "correction not honored"
     )
-    if case == "before":
+    if not dialogue and case == "before":
         require(queued.result()["executed_count"] == 0, "red click sent")
 
     def confirm_release(phase):
@@ -148,6 +158,8 @@ async def exercise(session, case, pace):
     rejected = await session.step(bind(Slice(0, "click", coords(RED)), old, ex.frame))
     require(rejected["status"] == "STALE_PLAN", "old request accepted")
     await check("resumed", original, True)
+    if dialogue:
+        await dialogue.say("confirm")
     await click(BLUE)
     await until(lambda im: state(im)["color"] == "blue", "updated material")
     await asyncio.sleep(0.4 + pace)
@@ -156,7 +168,7 @@ async def exercise(session, case, pace):
     confirm_release("finished")
 
 
-async def run(root, exe, case, pace=0):
+async def run(root, exe, case, pace=0, *, dialogue=None):
     require(
         case in ("before", "after") and platform.system() == "Linux",
         "Linux and a correction scenario required",
@@ -180,20 +192,37 @@ async def run(root, exe, case, pace=0):
         "adapter": "Xvfb+XTEST",
         "reset_scope": "fresh_home_factory_startup",
         "speech_source": "injected_transcript",
+        **capture_tags(root),
     }
+    if dialogue:
+        meta.update(
+            record_video=True,
+            audio_tracks=["user", "agent"],
+            speech_source="digital_wav",
+            capture_profile="duplex/1",
+        )
     (root / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
     trace = Trace(root)
     try:
-        async with isolated_blender(exe, root, material=True) as adapter:
+        async with isolated_blender(
+            exe, root, material=True, separate_capture=dialogue is not None
+        ) as adapter:
             async with asyncio.timeout(45):
                 while adapter.image().resize((80, 50)).getcolors(40) is not None:
                     await asyncio.sleep(0.2)
             await asyncio.sleep(0.35)
             session = Session(Executor(adapter, trace, policy=MATERIAL))
             try:
-                async with Feed(adapter, trace, fps=6).record(root / "screen.mp4"):
-                    trace.emit("reset", scope=meta["reset_scope"], plan_id=1)
-                    await exercise(session, case, pace)
+                from recorder.duplex_media import record
+
+                capture = (
+                    record(session, root, dialogue)
+                    if dialogue
+                    else Feed(adapter, trace, fps=6).record(root / "screen.mp4")
+                )
+                trace.emit("reset", scope=meta["reset_scope"], plan_id=1)
+                async with capture:
+                    await exercise(session, case, pace, dialogue)
             finally:
                 await session.close()
     finally:

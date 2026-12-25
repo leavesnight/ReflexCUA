@@ -147,6 +147,8 @@ uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/
 
 ## 看结果
 
+正式采集的统一入口是 `trajectory.json`。双轨语音打断用 `duplex.py`，离线回放及打包用 `python -m recorder.playback_report`。详见[采集交付](docs/CUA.md#采集交付)。
+
 输出按 `runs/<平台>/<任务>/<批次>/` 存放。两端演示成片可集中存放在 `runs/reports/videos/`，不随 Git 分发。
 
 - 默认调试只保留当前平台和任务最近一次成功的 `latest/`。失败时保留上一次成功结果，临时批次自动清理。不要把其他文件放进 latest。

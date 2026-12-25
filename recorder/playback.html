@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>ReflexCUA · 采集回放</title>
+<style>
+:root{--fg:#1c3138;--sub:#61737b;--line:#dce5e5;--accent:#08695f;--green:#11a089;--blue:#5779d7;--orange:#cd531b;--mist:#eff6f4;--paper:white}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:var(--fg);font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1380px;margin:auto;padding:18px 32px 40px}
+header,.row,.legend,.topline{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+.logo{display:inline-flex;align-items:center;gap:10px;font-size:18px;letter-spacing:-.3px}
+.mark{display:inline-grid;place-items:center;width:32px;height:32px;background:var(--accent);color:white;border-radius:9px}
+.mono,time,.tag,.index{font:12px/1.5 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+h1,h2,p,figure{margin:0}h1{font-size:23px;line-height:1.4}h2{font-size:16px}
+small,.muted{color:var(--sub);font-size:12px}button{cursor:pointer;color:inherit;background:transparent;font:inherit;border:0;padding:0;border-radius:7px}
+button:focus-visible,[tabindex]:focus-visible{outline:3px solid #e18b44;outline-offset:2px}
+button:hover{background:#e7f4f1}button:disabled{opacity:.5;cursor:default}
+nav{display:flex;gap:18px;overflow:auto;border-bottom:1px solid #cddadb;margin:18px 0}
+nav button{white-space:nowrap;padding:8px 3px 12px;border-bottom:3px solid transparent;border-radius:0;font-weight:600;color:var(--sub)}
+nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+nav .mono{margin-right:7px}#summary{margin:6px 0 15px;color:#456069}
+.tag,.status{display:inline-block;border-radius:6px;padding:4px 9px;background:#ddefea;color:var(--accent);font-weight:600}
+.status.bad{background:#fce6d9;color:#a14416}
+.layout{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(328px,1fr);gap:18px;align-items:start}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}
+video{display:block;object-fit:contain;width:100%;height:clamp(270px,36vw,492px);background:#121b20}
+#caption{display:flex;align-items:center;justify-content:center;min-height:41px;padding:7px 12px;color:white;background:#1d2b31;font-size:14px;text-align:center}
+.inset{padding:14px 17px}
+.legend{gap:14px;font-size:12px;color:var(--sub)}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.timeline{display:flex;gap:10px;align-items:center;margin:12px 0}
+#track{width:100%;height:100px;display:block;cursor:crosshair}
+#tracks{min-width:0;flex:1}.labels{font-size:11px;color:var(--sub);display:flex;height:94px;flex-direction:column;justify-content:space-evenly}
+.primary,.secondary{font-size:13px;font-weight:600;padding:7px 12px}
+.primary{background:var(--accent);color:white}.primary:hover{background:#08544d}.secondary{background:var(--mist);color:var(--accent)}
+#eventSummary{margin-top:9px;line-height:1.7;color:var(--sub);font-size:12px}
+.right{display:grid;gap:14px;min-width:0}.list{padding:7px 8px 9px;overflow:auto;scrollbar-width:thin;max-height:312px}
+.list button{width:100%;display:grid;grid-template-columns:58px 1fr;align-items:baseline;gap:5px;padding:8px;text-align:left;border-left:3px solid transparent;line-height:1.55;font-size:13px}
+.list button.active{border-color:var(--accent);background:#e1f3f0;color:#095b50}
+.head{border-bottom:1px solid var(--line);padding:12px 16px}
+.list time{color:var(--sub);font-size:11px}
+.person{font-size:11px;margin-right:6px;font-weight:600}.agent{color:#415cb4}.user{color:#00745f}.cut{color:var(--orange)}
+#steps button{grid-template-columns:23px 1fr auto;align-items:center}
+.index{color:var(--sub);font-size:11px}
+#steps span{overflow-wrap:anywhere}#steps time{justify-self:end}
+.compare{margin-top:18px}#pictures{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 4px}
+#pictures button{position:relative;overflow:hidden;display:block;cursor:zoom-in}
+#pictures img{display:block;width:100%;border:1px solid var(--line);border-radius:7px}
+.dot{position:absolute;width:16px;height:16px;transform:translate(-50%,-50%);border-radius:100%;background:#e66e36aa;box-shadow:0 0 0 2px white,0 0 0 4px #a84b25;pointer-events:none}
+figcaption{margin-bottom:6px;color:var(--sub);font-size:12px}
+#details{margin-top:6px;color:var(--sub);font-size:13px;overflow-wrap:anywhere}
+#note{margin-top:10px}.no-audio .timeline,.no-audio .legend{display:none}
+dialog{max-width:96vw;max-height:96vh;background:#101b1d;border:0;padding:8px;border-radius:12px}dialog::backdrop{background:#0b1721ce}
+dialog img{display:block;max-width:92vw;max-height:86vh}dialog button{color:white;padding:6px 12px}dialog button:hover{color:var(--fg)}
+footer{margin-top:12px;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+@media(max-width:930px){main{padding:14px}.layout{grid-template-columns:1fr}.right{grid-template-columns:1fr 1fr}video{height:auto;aspect-ratio:16/10}.inset{padding:13px}}
+@media(max-width:640px){.right,#pictures{grid-template-columns:1fr}nav{gap:13px}main{padding:12px}h1{font-size:19px}nav button{font-size:13px}.list{max-height:290px}.legend{gap:9px}.panel{border-radius:10px}.row{gap:8px}.topline{gap:6px}#caption{font-size:13px}header small{font-size:11px}.logo{font-size:16px}}
+nav{flex-wrap:wrap;gap:4px 18px}
+@media(max-width:520px){
+ nav{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px 4px;margin:12px 0}
+ nav button{padding:8px 0;min-width:0;white-space:normal;font-size:12px}
+ .topline{gap:5px}.primary,.secondary{font-size:12px;padding:7px 9px}
+}
+</style></head>
+<body><main>
+<header><div class="logo"><span class="mark"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"><path d="M3 10v4m5-9v14m5-12v10m5-14v18m4-12v6"/></svg></span><b>ReflexCUA</b><span class="muted">采集回放</span></div><small id="source"></small></header>
+<nav id="nav" aria-label="切换采集任务"></nav>
+<div class="row"><h1 id="title"></h1><span id="verdict" class="status"></span></div>
+<p id="summary"></p>
+<div class="layout">
+<section class="panel">
+<video id="video" controls playsinline preload="metadata" aria-label="操作录屏"></video>
+<div id="caption"></div>
+<div class="inset">
+<div class="row"><div class="legend"><span><i style="background:#11a089"></i>用户</span><span><i style="background:#5779d7"></i>助手</span><span><i style="background:#ef702f"></i>同时发声</span><span><i style="background:#d8e1e3"></i>安静</span></div><time id="clock"></time></div>
+<div class="timeline"><div class="labels"><span>用户</span><span>助手</span><span>发声</span><span>操作</span></div><div id="tracks"><canvas id="track" tabindex="0" aria-label="点击跳转，左右方向键移动半秒"></canvas></div></div>
+<div id="jump" class="topline"></div>
+<p id="eventSummary"></p>
+</div></section>
+<aside class="right">
+<section class="panel"><div class="head row"><h2 id="turnTitle">对话</h2><small id="origin"></small></div><div class="list" id="turns"></div></section>
+<section class="panel"><div class="row head"><h2 id="stepTitle"></h2><button class="secondary" id="gotoCompare">对比截图 ↓</button></div><div class="list" id="steps"></div></section>
+</aside></div>
+<section class="panel compare inset" id="compare">
+<div class="row"><h2 id="pairTitle">截图</h2><div class="topline"><button class="secondary" id="prev">← 上一步</button><button class="secondary" id="next">下一步 →</button></div></div>
+<p id="note"></p><p id="details"></p>
+<div id="pictures"><figure><figcaption id="preLabel"></figcaption><button id="showPre"><img id="pre" alt="动作前"><i id="dot" class="dot" hidden></i></button></figure><figure><figcaption id="postLabel"></figcaption><button id="showPost"><img id="post" alt="动作后"></button></figure></div>
+</section>
+<footer id="foot"></footer>
+</main>
+<dialog id="zoom"><button id="close">关闭 ×</button><img id="large" alt="原始截图"></dialog>
+<script type="application/json" id="recordings">___CAPTURES___</script>
+<script>
+"use strict";
+const $ = id=>document.getElementById(id);
+const {samples,images}=JSON.parse($("recordings").textContent);
+$("recordings").remove();
+const video=$("video"),canvas=$("track");
+let current,stepIndex=-1,frameHandle;
+function label(x){
+ const c=x.item.capture;
+ if(c.profile==="duplex/1")return c.task==="quote"?"报价改单":c.case==="before"?"Blender · 点击前":"Blender · 上色后";
+ const names={quote:"报价",todo:"TodoMVC",motion:"拖拽",beacon:"Beacon",blender_color:"材质",blender_stretch:"拉伸",blender:"视角",rename:"改名"};
+ const cases={recover:"回退",stop:"打断",change:"改价",wrong:"错价",normal:"正常",before:"点击前",after:"上色后",orbit:"",stretch:""};
+ const detail=cases[c.case]??c.case;
+ return (names[c.task]||c.task)+(detail?" · "+detail:"");
+}
+function fmt(ms){return (ms/1000).toFixed(2)+" s"}
+function set(id,v){$(id).textContent=v}
+function button(text,parent,fn,style=""){
+ const b=document.createElement("button");b.textContent=text;b.onclick=fn;b.className=style;$(parent).append(b);return b;
+}
+function span(b,txt,tag="span",cls=""){const n=document.createElement(tag);n.className=cls;n.textContent=txt;b.append(n);return n}
+function cmd(a){
+ switch(a.type){
+  case "type":return "输入 "+a.text;
+  case "key_press":return "按键 "+a.key;
+  case "hotkey":return a.keys.join(" + ");
+  case "left_click":case "move_to":return (a.type==="left_click"?"点击":"移动")+" ("+a.x+", "+a.y+")";
+  case "wait":return "等待 "+a.ms+" ms";
+  case "action_chunk":return "连续操作 · "+a.events.length+" 个事件";
+  case "drag":return (a.button==="middle"?"中键":"左键")+"拖拽 · "+a.ms+" ms";
+  default:return a.type;
+ }
+}
+function at(ms,play=false){
+ video.pause();
+ video.currentTime=Math.max(0,ms/1000);
+ update(ms);
+ if(play)video.play().catch(()=>set("caption","请点播放继续。"));
+}
+function chooseStep(i){
+ const s=current.item.steps[i];if(!s)return;
+ at(s.timestamp_ms);
+ pair(i);
+}
+function pair(i){
+ if(i===stepIndex)return;
+ stepIndex=i;
+ const steps=current.item.steps,s=steps[i];
+ $("compare").hidden=!s;
+ $("gotoCompare").disabled=!s;
+ if(!s)return;
+ const {action:a}=s;
+ set("pairTitle","第 "+(i+1)+" / "+steps.length+" 步　"+cmd(a));
+ set("note",s.reasoning||"这一步没有操作说明");
+ const detail=[fmt(s.timestamp_ms),"计划 "+s.plan_id,a.pixel_xy?"原始像素 "+a.pixel_xy.join(", "):"",a.end_pixel_xy?"终点 "+a.end_pixel_xy.join(", "):"",a.release==="system"?"打断后由控制器松开":"",s.state_changed?"画面有变化":"画面未变",s.step_confidence!==null?"置信度 "+s.step_confidence.toFixed(2):"待评分"];
+ set("details",detail.filter(Boolean).join("  ·  "));
+ $("prev").disabled=i===0;$("next").disabled=i===steps.length-1;
+ set("preLabel","操作前　"+fmt(s.obs_ms));set("postLabel","操作后　"+fmt(s.post_ms));
+ $("pre").src=images[current.frames[s.obs_screenshot]];$("post").src=images[current.frames[s.post_screenshot]];
+ $("dot").hidden=!a.pixel_xy;
+ if(a.pixel_xy){$("dot").style.left=(100*a.pixel_xy[0]/current.item.screen_resolution[0])+"%";$("dot").style.top=(100*a.pixel_xy[1]/current.item.screen_resolution[1])+"%"}
+ const list=$("steps");
+ [...list.children].forEach((b,n)=>b.classList.toggle("active",n===i));
+ const b=list.children[i],pos=b.getBoundingClientRect(),box=list.getBoundingClientRect();
+ if(pos.bottom>box.bottom||pos.top<box.top)list.scrollTop+=pos.top-box.top-box.height/2+pos.height/2;
+}
+function draw(ms){
+ if(!current||!current.peaks.user)return;
+ const w=canvas.clientWidth,h=100,dpr=window.devicePixelRatio||1;
+ if(!w)return;
+ const W=Math.round(w*dpr),H=Math.round(h*dpr);
+ if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
+ const c=canvas.getContext("2d");c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
+ const duration=current.timeline.duration_ms, px=t=>(t/duration)*w;
+ const colors={user:"#11a089",agent:"#5779d7",both:"#ef702f",quiet:"#d8e1e3"};
+ for(const [role,y] of [["user",15],["agent",39]]){
+  const arr=current.peaks[role];
+  c.fillStyle="#e2ebeb";c.fillRect(0,y,w,1);c.fillStyle=colors[role];
+  arr.forEach((amp,i)=>{const size=Math.sqrt(amp/32768)*11;if(size>.36)c.fillRect(w*i/arr.length,y-size,Math.max(1,w/arr.length),size*2)});
+ }
+ const bars=current.timeline.speech_activity;
+ for(const r of bars){c.fillStyle=colors[r.state];c.fillRect(px(r.start_ms),58,Math.max(.8,px(r.end_ms-r.start_ms)),10)}
+ c.fillStyle="#e4ebeb";c.fillRect(0,84,w,1);
+ for(const s of current.item.steps){c.beginPath();c.arc(px(s.timestamp_ms),84,3,0,Math.PI*2);c.fillStyle=s.timestamp_ms<=ms?"#08796a":"#849aa1";c.fill()}
+ for(const r of bars.filter(s=>s.state==="both")){c.fillStyle=colors.both;c.fillRect(px(r.start_ms)-1,1,Math.max(2,px(r.end_ms-r.start_ms)),77)}
+ c.fillStyle="#172f3c";c.fillRect(Math.min(w-1,px(ms)),0,1.5,h-4);
+}
+function update(ms=video.currentTime*1000){
+ if(!current)return;
+ set("clock",fmt(ms)+" / "+fmt(current.timeline.duration_ms));
+ const {steps,full_duplex_events:events,goal_updates:changes}=current.item;
+ const active=events.filter(r=>r.timestamp_ms<=ms&&ms<r.end_ms);
+ if(events.length){
+  set("caption",active.map(r=>(r.speaker==="user"?"用户　":"助手　")+(r.content||"语音被打断")).join("  ·  ")||"操作画面");
+  [...$("turns").children].forEach((b,i)=>b.classList.toggle("active",active.includes(events[i])));
+ }else{
+  const phase=changes.filter(r=>r.timestamp_ms<=ms).length;
+  set("caption",current.item.capture.task==="todo"?(phase?"第二轮 · 修改完成项":"第一轮 · 创建待办并标记完成"):phase?changes[phase-1].goal:current.item.goal);
+  [...$("turns").children].forEach((b,i)=>b.classList.toggle("active",i===phase));
+ }
+ const i=steps.findLastIndex(s=>s.timestamp_ms<=ms+.1);
+ pair(Math.max(0,i));draw(ms);
+}
+function render(i){
+ video.pause();current=samples[i];stepIndex=-1;
+ const {item:t,timeline:tm,outcome:v}=current,cap=t.capture,ev=t.full_duplex_events;
+ const audio=!!ev.length,quote=cap.task==="quote",todo=cap.task==="todo";
+ [...$("nav").children].forEach((b,k)=>b.setAttribute("aria-pressed",i===k?"true":"false"));
+ const review=cap.annotation_source==="controller_at_decision"?"操作时自评":cap.annotation_source==="visual_review"?"事后看图复核":"未评分";
+ set("source",cap.platform+"  ·  "+t.screen_resolution.join(" × ")+"  ·  "+tm.fps+" fps");
+ set("title",audio?(quote?"导出前把第一项改为 85 元":cap.case==="before"?"先取消红色点击，再改为蓝色":"立方体变红后，按新指令改成蓝色"):todo?"两轮待办清单":t.goal);
+ const outcome=quote&&v.evidence.length===3?"CSV 已导出 1 次，A 为 "+v.evidence[1][1]+" 元，B 为 "+v.evidence[2][1]+" 元。":audio?"红色点击 "+v.red_clicks+" 次，蓝色点击 "+v.blue_clicks+" 次。最终立方体和色块均为蓝色。":todo?"已完成 "+v.turns.filter(t=>t.passed).length+" / 2 轮，执行 "+v.actions+" 次键鼠操作。":t.verifier.passed?"任务结果已核对。":t.verifier.test_passed?"按预期停下，未完成业务目标。":"任务结果未通过检查。";
+ set("summary",outcome+(audio?" 旧计划没有继续派发。":""));
+ set("verdict",(t.verifier.passed?"验收通过":"验收未通过")+"  ·  "+(t.verifier.tier?"本地 "+t.verifier.tier+" 级":"待分级"));
+ $("verdict").classList.toggle("bad",!t.verifier.passed);
+ set("origin",audio?tm.dialogue_source==="synthetic_tts"?"合成双轨 · 离线识别":"合成语音 + 提供的插话":"文本目标 · 无音轨");
+ set("turnTitle",audio?"对话与打断":todo?"两轮需求":"任务目标");set("stepTitle","操作记录 · "+t.steps.length+" 步");
+ ["jump","steps","turns"].forEach(id=>$(id).replaceChildren());
+ $("video").parentElement.classList.toggle("no-audio",!audio);
+ const talk=audio?ev:[{timestamp_ms:0,goal:t.goal},...t.goal_updates];
+ talk.forEach((r,j)=>{
+  const b=button("","turns",()=>at(r.timestamp_ms));span(b,fmt(r.timestamp_ms),"time");
+  const line=span(b,"");
+  span(line,audio?r.speaker==="agent"?"助手":r.role==="interrupt"?"用户插话":"用户":"第 "+(j+1)+" 轮","span",r.role==="interrupt"?"person cut":"person "+(r.speaker||"user"));
+  span(line,audio?r.content||"语音被截断，保留已播放部分":r.goal);
+ });
+ t.steps.forEach((s,k)=>{
+  const b=button("","steps",()=>chooseStep(k));
+  span(b,String(k+1).padStart(2,"0"),"span","index");span(b,cmd(s.action));span(b,fmt(s.timestamp_ms),"time");
+  b.title=s.reasoning||cmd(s.action);
+ });
+ if(audio){
+  const interrupt=t.control_events.find(r=>r.type==="interrupt"),resume=t.control_events.find(r=>r.type==="resume");
+  const overlap=tm.speech_activity.reduce((s,r)=>s+(r.state==="both"?r.end_ms-r.start_ms:0),0);
+  button("从打断前 1 秒播放","jump",()=>at(interrupt.timestamp_ms-1000,true),"primary");
+  button("跳到恢复","jump",()=>at(resume.timestamp_ms),"secondary");
+  set("eventSummary","打断 "+fmt(interrupt.timestamp_ms)+"　恢复 "+fmt(resume.timestamp_ms)+"　重叠 "+overlap.toFixed(0)+" ms　"+(t.cancelled_chunks.length?"已取消待执行的点击。":"原点击已完成。")+"发声状态按每 10 ms 的音量测量。");
+ }else{
+  if(t.goal_updates.length)button(todo?"跳到第二轮":"跳到目标变更","jump",()=>at(t.goal_updates[0].timestamp_ms),"primary");
+  const cut=t.control_events.find(r=>r.type==="interrupt");
+  if(cut)button("跳到暂停","jump",()=>at(cut.timestamp_ms),"secondary");
+  set("eventSummary",todo?"按轮次验收，换题不计为语音打断。":cut?"控制器暂停于 "+fmt(cut.timestamp_ms)+"。":"仅记录操作和画面。");
+ }
+ if(t.steps.length)button("查看最后一步","jump",()=>chooseStep(t.steps.length-1),"secondary");
+ set("foot","联调样本  ·  "+review+"  ·  "+cap.window_title+"  ·  "+t.trajectory_id+"  ·  截图标记为实际点击或移动位置。");
+ video.poster=t.steps.length?images[current.frames[t.steps[0].obs_screenshot]]:"";
+ video.src=current.video;video.load();update(0);$("steps").scrollTop=0;
+}
+samples.forEach((s,i)=>button(label(s),"nav",()=>render(i)));
+function tick(){update();if(!video.paused&&!video.ended)frameHandle=requestAnimationFrame(tick)}
+video.onplay=()=>{cancelAnimationFrame(frameHandle);tick()};
+video.onpause=()=>{cancelAnimationFrame(frameHandle);update()};
+video.onseeked=()=>update();
+video.onloadedmetadata=()=>update();
+video.onerror=()=>set("caption","浏览器无法播放此 MP4，请使用支持 H.264 的浏览器。");
+canvas.onclick=e=>at(e.offsetX/canvas.clientWidth*current.timeline.duration_ms);
+canvas.onkeydown=e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();at(Math.min(current.timeline.duration_ms,video.currentTime*1000+(e.key==="ArrowLeft"?-500:500)))}};
+$("gotoCompare").onclick=()=>$("compare").scrollIntoView({block:"center"});
+$("prev").onclick=()=>chooseStep(stepIndex-1);$("next").onclick=()=>chooseStep(stepIndex+1);
+for(const id of ["Pre","Post"])$("show"+id).onclick=()=>{video.pause();$("large").src=$(id.toLowerCase()).src;$("zoom").showModal()};
+$("close").onclick=()=>$("zoom").close();
+new ResizeObserver(()=>draw(video.currentTime*1000)).observe(canvas);
+render(0);
+</script></body></html>

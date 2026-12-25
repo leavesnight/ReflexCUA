@@ -11,7 +11,7 @@ from core.action_chunk import BLENDER, Slice
 from core.executor import Executor
 from core.session import Session
 from realtime.frames import Feed
-from recorder.batches import batch_dir
+from recorder.batches import batch_dir, capture_tags
 from recorder.input_stream import Trace
 from tasks.blender.verify import front, outline, verify
 
@@ -47,6 +47,7 @@ async def task(session, pace):
     await ex.observe()
     await act("hotkey", "Escape")
     await asyncio.sleep(0.35)
+    await ex.observe()
     await act("move", (398, 470))
     await asyncio.sleep(0.2)
     await act("hotkey", "KP_1")
@@ -61,6 +62,12 @@ async def task(session, pace):
     if not up or ex.held or not 1 < job.result() < len(ORBIT):
         raise RuntimeError("orbit not safely interrupted")
     await checkpoint("orbit", 0.65)
+    ex.log.emit(
+        "goal",
+        source="script_text",
+        goal="恢复正视图，把立方体放大到两倍，然后撤销缩放。",
+        plan_id=ex.plan,
+    )
     await session.resume()
     if await ex.step(old, ex.frame, [Slice(0, "move", (500, 300))]):
         raise RuntimeError("stale plan accepted")
@@ -99,6 +106,7 @@ async def run(root, exe, pace=0):
         "adapter": "Xvfb+XTEST",
         "reset_scope": "fresh_home_factory_startup",
         "pace": pace,
+        **capture_tags(root),
     }
     (root / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
     trace = Trace(root)

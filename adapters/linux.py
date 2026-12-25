@@ -38,6 +38,19 @@ class Linux:
         self.d.sync()
 
 
+def connect(addr, cookie):
+    """Open a dedicated connection with the private server's Xauthority cookie."""
+    previous = os.environ.get("XAUTHORITY")
+    os.environ["XAUTHORITY"] = str(cookie)
+    try:
+        return display.Display(addr)
+    finally:
+        if previous is None:
+            os.environ.pop("XAUTHORITY")
+        else:
+            os.environ["XAUTHORITY"] = previous
+
+
 @asynccontextmanager
 async def private_display(width, height):
     server = shutil.which("Xvfb")
@@ -75,15 +88,7 @@ async def private_display(width, height):
                     raise RuntimeError("Xvfb exited")
                 if Path(f"/tmp/.X11-unix/X{number}").exists():
                     break
-            previous = os.environ.get("XAUTHORITY")
-            os.environ["XAUTHORITY"] = str(cookie)
-            try:
-                d = display.Display(addr)
-            finally:
-                if previous is None:
-                    os.environ.pop("XAUTHORITY")
-                else:
-                    os.environ["XAUTHORITY"] = previous
+            d = connect(addr, cookie)
             yield d, env
         finally:
             if d is not None:

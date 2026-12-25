@@ -73,6 +73,7 @@ def configure(args):
                 "test_rename",
                 "test_review",
                 "test_stdio",
+                "test_trajectory",
             )
         )
     if args.desktop:

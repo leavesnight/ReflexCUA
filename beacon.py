@@ -17,7 +17,7 @@ from inference.local import local_planner
 from perception.beacon import changed_box, inspect_frame
 from policies.beacon import exact, nearest, shape
 from realtime.frames import Feed
-from recorder.batches import batch_dir
+from recorder.batches import batch_dir, capture_tags
 from recorder.input_stream import Trace
 
 BASE = Path(__file__).resolve().parent
@@ -103,6 +103,7 @@ async def run(root, seed, planner=shape):
         "reset_scope": "private_desktop",
         "size": [800, 500],
         "input": "win32-key" if sys.platform == "win32" else "x11-xtest",
+        **capture_tags(root),
     }
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2))
     trace = Trace(root)

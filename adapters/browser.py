@@ -12,10 +12,12 @@ class Browser:
 
     size = (SIZE["width"], SIZE["height"])
 
-    def __init__(self, page, root, *, expected_url=None, trace=None):
+    def __init__(self, page, root, *, expected_url=None, trace=None, viewport=None):
         self.page, self.root = page, root
         self.url = expected_url or page.url
         self.trace = trace
+        self.viewport = dict(viewport or SIZE)
+        self.size = (self.viewport["width"], self.viewport["height"])
 
     async def capture(self, path):
         self.guard()
@@ -42,7 +44,7 @@ class Browser:
             or self.page.is_closed()
             or self.page.url != self.url
             or len(self.page.context.pages) != 1
-            or self.page.viewport_size != SIZE
+            or self.page.viewport_size != self.viewport
         ):
             raise RuntimeError("task page changed")
 

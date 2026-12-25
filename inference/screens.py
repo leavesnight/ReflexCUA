@@ -72,11 +72,30 @@ def read_command():
     return raw.removesuffix(b"\n").removesuffix(b"\r").decode("utf8")
 
 
+def annotated_line(line):
+    """A short observable action label, kept outside the executor protocol."""
+    item = json.loads(line, object_pairs_hook=unique_object)
+    if type(item) is not dict or set(item) != {"command", "label", "confidence"}:
+        raise ValueError("expected command, label and confidence")
+    label, score = item["label"], item["confidence"]
+    if (
+        type(label) is not str
+        or not 1 <= len(label.strip()) <= 160
+        or not label.isprintable()
+        or type(score) not in (float, int)
+        or not 0 <= score <= 1
+    ):
+        raise ValueError("invalid step annotation")
+    return item["command"], {"label": label, "confidence": score}
+
+
 class Terminal:
     """Display the exact wire PNG, and bind one typed DSL line to that frame."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, *, annotate=False):
         self.folder = Path(folder)
+        self.annotate = annotate
+        self.annotation = None
 
     async def __call__(self, snapshot):
         path = self.folder / f"turn-{snapshot['next_sequence']:02}.png"
@@ -84,7 +103,10 @@ class Terminal:
             f.write(base64.b64decode(snapshot["png_base64"], validate=True))
         message = {k: v for k, v in snapshot.items() if k != "png_base64"}
         print(json.dumps({**message, "png": str(path.resolve())}), flush=True)
-        return envelope(snapshot, await asyncio.to_thread(read_command))
+        line = await asyncio.to_thread(read_command)
+        if self.annotate:
+            line, self.annotation = annotated_line(line)
+        return envelope(snapshot, line)
 
 
 async def pipe(snapshot):

@@ -17,7 +17,9 @@ def active(pcm):
     return math.sqrt(power / (len(pcm) // 2)) >= 350
 
 
-async def recognize(session, engine, blocks, *, tracks=None, turn=1, on_pending=None):
+async def recognize(
+    session, engine, blocks, *, tracks=None, turn=1, on_pending=None, keep_text=False
+):
     gate = SpeechGate(session, keep_text=False)
     log = session.ex.log
     q = asyncio.Queue(32)
@@ -59,7 +61,12 @@ async def recognize(session, engine, blocks, *, tracks=None, turn=1, on_pending=
             result["partials"] += 1
             if result["first_partial_ms"] is None:
                 result["first_partial_ms"] = round(log.now() - origin, 2)
-            log.emit("partial", turn=turn, length=len(value))
+            log.emit(
+                "partial",
+                turn=turn,
+                length=len(value),
+                **({"text": value} if keep_text else {}),
+            )
             kind = await gate.accept(turn, value, speaker="user", final=False)
             if result["partials"] == 1 and on_pending:
                 await on_pending()
@@ -67,6 +74,9 @@ async def recognize(session, engine, blocks, *, tracks=None, turn=1, on_pending=
                 result["intent"] = kind
         value = await asyncio.to_thread(engine.read, b"", final=True)
         result["recognized_characters"] = len(value)
+        if keep_text:
+            result["transcript"] = value
+            log.emit("transcript", source="asr", turn=turn, text=value, final=True)
         if (
             not value
             and (started is not None or previous)

@@ -4,7 +4,7 @@ import asyncio
 import json
 import platform
 import subprocess
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -15,6 +15,8 @@ from adapters.browser import SIZE, Browser
 from core.action_chunk import CANVAS, QUOTE, RENAME
 from core.executor import Executor
 from core.session import Session
+from recorder.batches import collecting
+from recorder.duplex_media import record
 from recorder.input_stream import Trace
 
 TASKS = {"quote": QUOTE, "rename": RENAME, "motion": CANVAS}
@@ -70,7 +72,9 @@ def transcode(video, root):
 
 
 @asynccontextmanager
-async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **extra):
+async def reset(
+    browser, root, task_id, *, seed=0, case="normal", video=True, viewport=None, **extra
+):
     if task_id not in TASKS or type(seed) is not int or not 0 <= seed <= 2**31 - 1:
         raise ValueError("unknown task or seed")
     url = (BASE / "tasks" / task_id / "index.html").as_uri()
@@ -80,28 +84,49 @@ async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **
         url += "?demonstrate=1"
     (root / "frames").mkdir(parents=True)
     (root / "artifacts").mkdir()
-    options = {"record_video_dir": root, "record_video_size": SIZE} if video else {}
-    meta = metadata(root, task_id, case, seed, browser, record_video=video, **extra)
+    surface = dict(viewport or SIZE)
+    if surface != SIZE and (
+        task_id != "quote" or surface != {"width": 1920, "height": 1080}
+    ):
+        raise ValueError("unapproved task viewport")
+    timed = video and collecting(root)
+    if timed:
+        extra["capture_profile"] = "screen/1"
+    options = (
+        {"record_video_dir": root, "record_video_size": surface}
+        if video and not timed
+        else {}
+    )
+    meta = metadata(
+        root,
+        task_id,
+        case,
+        seed,
+        browser,
+        record_video=video or extra.get("capture_profile") in ("duplex/1", "screen/1"),
+        **surface,
+        **extra,
+    )
     ctx = await browser.new_context(
-        viewport=SIZE, offline=True, service_workers="block", **options
+        viewport=surface, offline=True, service_workers="block", **options
     )
     trace = None
     try:
         page = await ctx.new_page()
         trace = Trace(root)
         ex = Executor(
-            Browser(page, root, expected_url=url, trace=trace),
+            Browser(page, root, expected_url=url, trace=trace, viewport=surface),
             trace,
             policy=TASKS[task_id],
         )
         session = Session(ex)
         downloads = []
 
-        def record(download):
+        def downloaded(download):
             downloads.append(download)
             trace.emit("submit", plan_id=ex.plan, name=download.suggested_filename)
 
-        page.on("download", record)
+        page.on("download", downloaded)
         try:
             await page.goto(url)
             trace.emit(
@@ -109,10 +134,11 @@ async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **
                 episode_id=meta["episode_id"],
                 scope=meta["reset_scope"],
                 plan_id=ex.plan,
-                **SIZE,
+                **surface,
             )
-            await ex.observe()
-            yield session, page, downloads
+            async with record(session, root) if timed else nullcontext():
+                await ex.observe()
+                yield session, page, downloads
         finally:
             await session.close()
     finally:
@@ -121,5 +147,5 @@ async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **
         finally:
             if trace is not None:
                 trace.close()
-    if video:
+    if video and not timed:
         await asyncio.to_thread(transcode, await page.video.path(), root)

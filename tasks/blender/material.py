@@ -212,9 +212,23 @@ def measure(root, case, rows):
         "missing interruption or release",
     )
     stop = of("stopped")[0]
+    trigger = of("speech")[0]
+    if of("speech_hold"):
+        (trigger,) = of("speech_hold")
+        (activity,) = of("speech_activity")
+        (transcript,) = of("transcript")
+        require(
+            activity["seq"] < trigger["seq"]
+            and trigger["turn"] == transcript["turn"] == of("speech")[0]["turn"]
+            and stop["seq"]
+            < transcript["seq"]
+            < of("speech")[0]["seq"]
+            < of("release_check")[0]["seq"],
+            "unconfirmed speech correction",
+        )
     require(
         marks[1]["seq"]
-        < of("speech")[0]["seq"]
+        < trigger["seq"]
         < of("interrupt")[0]["seq"]
         < stop["seq"]
         < of("release_check")[0]["seq"]
@@ -248,7 +262,7 @@ def measure(root, case, rows):
         )
         (action,) = prediction["slices"]
         require(
-            marks[1]["seq"] < prediction["seq"] < of("speech")[0]["seq"]
+            marks[1]["seq"] < prediction["seq"] < trigger["seq"]
             and action["op"] == "click"
             and point(action["value"], (1280, 800)) == RED,
             "expected pending red click",

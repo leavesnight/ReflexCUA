@@ -259,7 +259,12 @@ def read_episode(root):
     )
     size = (meta["width"], meta["height"])
     require(
-        size
+        (
+            meta["task"] == "quote"
+            and meta.get("capture_profile") == "duplex/1"
+            and size == (1920, 1080)
+        )
+        or size
         == {
             "beacon": (800, 500),
             "blender": (1280, 800),

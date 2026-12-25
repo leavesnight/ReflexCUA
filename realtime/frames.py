@@ -6,6 +6,8 @@ from time import monotonic
 
 import imageio_ffmpeg
 
+from recorder.batches import collecting
+
 
 class Feed:
     def __init__(self, device, trace, fps=12):
@@ -63,6 +65,14 @@ class Feed:
 
     @asynccontextmanager
     async def record(self, path):
+        if collecting(path.parent):
+            from recorder.duplex_media import record_surface
+
+            async with record_surface(
+                self.device, self.log, path.parent, refresh=self.refresh
+            ):
+                yield self
+            return
         # Prime the encoder with one real frame before admitting work. Startup
         # can exceed the entire queue budget on a cold desktop. Once the task
         # is live we still report every overflow and reject incomplete runs.

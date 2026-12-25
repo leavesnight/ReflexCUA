@@ -11,7 +11,7 @@ from Xlib import XK, X
 from Xlib.ext import xtest
 
 from adapters.base import point
-from adapters.linux import private_display, shutdown
+from adapters.linux import connect, private_display, shutdown
 from core.action_chunk import BLENDER, MATERIAL
 
 SIZE = (1280, 800)
@@ -119,7 +119,7 @@ class MaterialViewport(Viewport):
 
 
 @asynccontextmanager
-async def isolated_blender(exe, root, *, material=False):
+async def isolated_blender(exe, root, *, material=False, separate_capture=False):
     exe = Path(exe).expanduser().resolve(strict=True)
     if exe.name != "blender" or not os.access(exe, os.X_OK):
         raise ValueError("specify the Blender executable")
@@ -168,7 +168,20 @@ async def isolated_blender(exe, root, *, material=False):
                                 d, win, task.pid, root
                             )
                             await asyncio.sleep(1)
-                            yield adapter
+                            if separate_capture:
+                                other = connect(env["DISPLAY"], env["XAUTHORITY"])
+                                try:
+                                    adapter.observer = Viewport(
+                                        other,
+                                        other.create_resource_object("window", win.id),
+                                        task.pid,
+                                        root,
+                                    )
+                                    yield adapter
+                                finally:
+                                    other.close()
+                            else:
+                                yield adapter
                             return
                 raise TimeoutError("Blender window unavailable")
             finally:

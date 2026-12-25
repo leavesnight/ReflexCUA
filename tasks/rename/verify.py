@@ -3,7 +3,7 @@
 import json
 
 
-def verify(root):
+def measure(root):
     meta = json.loads((root / "manifest.json").read_text("utf8"))
     case, target = meta["case"], meta["target"]
     rows = [
@@ -111,6 +111,11 @@ def verify(root):
             round(r["stopped_ms"] - r["received_ms"], 3) for r in of("stopped")
         ],
     }
+    return result
+
+
+def verify(root):
+    result = measure(root)
     (root / "verdict.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8"
     )

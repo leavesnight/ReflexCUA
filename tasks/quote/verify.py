@@ -5,7 +5,7 @@ from pathlib import Path
 from benchmarks.report import report
 
 
-def verify(root, changed):
+def measure(root, changed):
     root = Path(root)
     rows = [
         json.loads(s) for s in (root / "events.jsonl").read_text("utf8").splitlines()
@@ -46,5 +46,11 @@ def verify(root, changed):
         "stop_ms": stops,
         "metrics": report(root),
     }
+    return result
+
+
+def verify(root, changed):
+    root = Path(root)
+    result = measure(root, changed)
     (root / "verdict.json").write_text(json.dumps(result, indent=2), encoding="utf8")
     return result

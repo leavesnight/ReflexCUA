@@ -1,6 +1,7 @@
 """Annotate an existing, verified Blender run using video_frame.capture_ms."""
 
 import argparse
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +16,33 @@ INK = "#f1f6fc"
 DIM = "#a1b6cd"
 ACCENT = "#55e4ba"
 AMBER = "#ffbd72"
+
+
+@contextmanager
+def output_movie(output):
+    if output.exists():
+        raise FileExistsError(output)
+    writer = imageio_ffmpeg.write_frames(
+        str(output),
+        (1664, 936),
+        fps=24,
+        codec="libx264",
+        macro_block_size=1,
+        output_params=[
+            "-preset",
+            "veryfast",
+            "-crf",
+            "16",
+            "-movflags",
+            "+faststart",
+            "-an",
+        ],
+    )
+    writer.send(None)
+    try:
+        yield writer
+    finally:
+        writer.close()
 
 
 def render(root, output, font):
@@ -59,25 +87,8 @@ def render(root, output, font):
     ]
     source = imageio_ffmpeg.read_frames(str(root / "screen.mp4"), pix_fmt="rgb24")
     require(next(source)["size"] == (1280, 800), "video resolution")
-    writer = imageio_ffmpeg.write_frames(
-        str(output),
-        (1664, 936),
-        fps=24,
-        codec="libx264",
-        macro_block_size=1,
-        output_params=[
-            "-preset",
-            "veryfast",
-            "-crf",
-            "16",
-            "-movflags",
-            "+faststart",
-            "-an",
-        ],
-    )
-    writer.send(None)
     count = 0
-    try:
+    with output_movie(output) as writer, closing(source):
         for i, (raw, e) in enumerate(zip(source, frames, strict=True)):
             t = e["capture_ms"]
             if t < start:
@@ -139,9 +150,6 @@ def render(root, output, font):
             for _ in range(copies):
                 writer.send(buf)
                 count += 1
-    finally:
-        writer.close()
-        source.close()
     require(count > 0, "no recorded frames")
 
 

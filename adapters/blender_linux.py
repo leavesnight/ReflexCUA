@@ -12,7 +12,7 @@ from Xlib.ext import xtest
 
 from adapters.base import point
 from adapters.linux import private_display, shutdown
-from core.action_chunk import BLENDER
+from core.action_chunk import BLENDER, MATERIAL
 
 SIZE = (1280, 800)
 
@@ -26,6 +26,7 @@ def owner(display, window):
 
 class Viewport:
     size = SIZE
+    hotkeys = BLENDER.hotkeys
 
     def __init__(self, d, window, pid, root):
         self.d, self.win, self.pid, self.root = d, window, pid, root
@@ -66,7 +67,7 @@ class Viewport:
             xtest.fake_input(
                 self.d, X.ButtonPress if op == "down" else X.ButtonRelease, 2
             )
-        elif op == "hotkey" and value in BLENDER.hotkeys:
+        elif op == "hotkey" and value in self.hotkeys:
             names = ["Control_L", "z"] if value == "Control+z" else [value]
             codes = [
                 self.d.keysym_to_keycode(XK.string_to_keysym(name)) for name in names
@@ -84,8 +85,41 @@ class Viewport:
             await asyncio.sleep(0.18)
 
 
+class MaterialViewport(Viewport):
+    """Only the approved viewport, material tab, swatch and wheel points."""
+
+    hotkeys = MATERIAL.hotkeys
+
+    async def send(self, op, value):
+        from tasks.blender.material import APPROVED, click_allowed
+
+        self.guard()
+        if op == "hotkey":
+            return await super().send(op, value)
+        if op not in ("move", "click"):
+            raise ValueError("unsupported material control")
+        px = point(value, SIZE)
+        if px not in APPROVED:
+            raise ValueError("outside material task")
+        if op == "move":
+            xtest.fake_input(self.d, X.MotionNotify, x=px[0], y=px[1])
+        else:
+            ptr = self.win.query_pointer()
+            if (ptr.win_x, ptr.win_y) != px or not click_allowed(self.image(), px):
+                raise RuntimeError("material target changed")
+            xtest.fake_input(self.d, X.ButtonPress, 1)
+            xtest.fake_input(self.d, X.ButtonRelease, 1)
+        self.d.sync()
+
+    def released(self):
+        self.guard()
+        return not self.win.query_pointer().mask & (
+            X.Button1Mask | X.Button2Mask | X.Button3Mask
+        )
+
+
 @asynccontextmanager
-async def isolated_blender(exe, root):
+async def isolated_blender(exe, root, *, material=False):
     exe = Path(exe).expanduser().resolve(strict=True)
     if exe.name != "blender" or not os.access(exe, os.X_OK):
         raise ValueError("specify the Blender executable")
@@ -130,7 +164,9 @@ async def isolated_blender(exe, root):
                         ):
                             win.set_input_focus(X.RevertToParent, X.CurrentTime)
                             d.sync()
-                            adapter = Viewport(d, win, task.pid, root)
+                            adapter = (MaterialViewport if material else Viewport)(
+                                d, win, task.pid, root
+                            )
                             await asyncio.sleep(1)
                             yield adapter
                             return

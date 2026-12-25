@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from adapters.base import point
-from core.action_chunk import BLENDER, CANVAS, QUOTE, RENAME, Slice, validate
+from core.action_chunk import BLENDER, CANVAS, MATERIAL, QUOTE, RENAME, Slice, validate
 
 
 def require(ok, reason):
@@ -238,6 +238,7 @@ def read_episode(root):
         "motion": CANVAS,
         "beacon": QUOTE,
         "blender": BLENDER,
+        "blender_color": MATERIAL,
     }
     require(
         meta["task"] in policies
@@ -249,7 +250,11 @@ def read_episode(root):
     size = (meta["width"], meta["height"])
     require(
         size
-        == {"beacon": (800, 500), "blender": (1280, 800)}.get(meta["task"], (960, 640)),
+        == {
+            "beacon": (800, 500),
+            "blender": (1280, 800),
+            "blender_color": (1280, 800),
+        }.get(meta["task"], (960, 640)),
         "unsupported dimensions",
     )
     with asset(root, "events.jsonl").open(encoding="utf8") as f:

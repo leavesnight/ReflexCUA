@@ -14,6 +14,7 @@ class ActionPolicy:
 
 
 QUOTE = ActionPolicy()
+MATERIAL = ActionPolicy((), ("Escape", "KP_1", "KP_Add"), (), False)
 BLENDER = ActionPolicy(
     (), ("Escape", "KP_1", "s", "2", "Return", "Control+z"), (), False
 )

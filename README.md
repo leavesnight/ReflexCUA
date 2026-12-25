@@ -10,6 +10,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
 | blender | 在 Ubuntu 独立显示器转动视角，中途停下，恢复后缩放并撤销 | 选中轮廓、缩放字段、平台中键状态和旧动作派发数 |
+| blender_color | 在点击红色之前或之后收到“改成蓝色” | 色盘、立方体表面、材质色块、旧计划和实际点击次数 |
 | voice | 离线中文识别，报价页等待定稿 | 部分转写期间拦住导出，零提交，默认不保存音频和原文 |
 | bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
 
@@ -58,9 +59,13 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 ```sh
 uv run blender_task.py --blender /path/to/blender --showcase
 uv run python -m recorder.blender_video runs/linux/blender/latest --font /path/to/cjk-font.ttc --output orbit.mp4
+uv run blender_color.py --blender /path/to/blender --case all --showcase
+uv run python -m recorder.material_video runs/linux/blender_color/latest --font /path/to/cjk-font.ttc --output material.mp4
 ```
 
 测试只在新建的 1280 × 800 Xvfb 显示器操作。检查 PID、焦点和窗口尺寸后，执行器经 XTEST 发送鼠标中键、移动和受限按键。文字停止信号触发松键，虚拟显示器回读确认中键已释放。测试程序显式恢复后再执行新计划。独立检查点在画面稳定后测量，视频旁栏展示最近一次测量。界面版本、默认主题或分辨率变化可能导致验收失败。未使用 bpy、Python 控制台或应用内部数据。设置 `REFLEX_BLENDER=/path/to/blender` 可启用集成测试。
+
+改色案例在材质预览中操作色盘。用 `--case before` 取消等待中的红色点击，用 `--case after` 测红色已生效时能否接手。两条都通过转写事件模拟用户改口，只有重新观察并拒绝旧计划后才允许选择蓝色。用 `--case all --showcase` 录制两种情况，再生成带点击标记的对照视频。改色案例可在回放页检查，暂不导出为单目标训练标签。
 
 ### 离线语音打断
 

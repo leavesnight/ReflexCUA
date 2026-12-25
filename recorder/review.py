@@ -13,6 +13,7 @@ from recorder.evidence import asset, read_episode, require
 
 NAMES = {
     "blender": "Blender",
+    "blender_color": "Blender 材质",
     "rename": "稿件改名",
     "quote": "报价单",
     "motion": "连续拖拽",
@@ -21,6 +22,8 @@ NAMES = {
 CASES = {
     "voice": "语音制动测试",
     "orbit": "转动与恢复视角",
+    "before": "点红色前改口",
+    "after": "点红色后改口",
     "recover": "回退后接管",
     "shortcut": "快捷键生效",
     "direct": "第二入口生效",
@@ -87,6 +90,14 @@ def episode(root, images):
         k = r["type"]
         if k == "frame":
             last_frame = r["frame_id"]
+        elif k == "material_check" and current:
+            if r["name"] != "resumed":
+                current["after"] = include(r["frame_id"])
+                current["note"] = {
+                    "ready": "已进入材质预览",
+                    "requested": "红色已生效" if case == "after" else "未点红色",
+                    "finished": "最终颜色已确认，材质和立方体都为蓝色",
+                }[r["name"]]
         elif k == "checkpoint" and current:
             current["after"] = include(r["frame_id"])
             current["note"] = {
@@ -128,7 +139,7 @@ def episode(root, images):
                 else f"连续动作 · 已执行 {sum(b['mask'])}/{len(b['mask'])} 片"
             )
             if not events:
-                title = "取消等待"
+                title = "取消红色点击" if task == "blender_color" else "取消等待"
             keep = r["chunk_id"] in good
             p = b["purpose"]
             status = "keep" if keep else "omit"

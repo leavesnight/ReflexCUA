@@ -121,6 +121,12 @@ def approved(root, meta, rows, verdict, blocks):
                 )
             if hit[2]:
                 good[b["chunk_id"]] = "选择带白色十字的目标"
+    elif task == "blender_color":
+        from tasks.blender.material import measure
+
+        # Goal changes are evaluated as a sequence. Keep them out of single-goal labels.
+        require(measure(root, meta["case"], rows)["passed"], "color evidence")
+        return {}
     elif task == "blender":
         from PIL import Image
 

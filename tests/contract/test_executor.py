@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 from adapters.base import DesktopAdapter, ImmediateInput, point
 from core.action_chunk import CANVAS, Slice, pixel, validate
@@ -63,6 +64,27 @@ class Contract(IsolatedAsyncioTestCase):
         self.assertFalse(self.ex.held)
         with self.assertRaises(RuntimeError):
             await self.ex.resume()
+
+    async def test_early_event_loop_wakeup_does_not_dispatch_early(self):
+        original = asyncio.wait_for
+        calls = 0
+
+        async def early(aw, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                aw.close()
+                raise TimeoutError
+            return await original(aw, timeout)
+
+        with patch("asyncio.wait_for", early):
+            count = await self.ex.step(1, 1, [Slice(38, "click", (123, 456))])
+        self.assertEqual(count, 1)
+        self.assertGreaterEqual(calls, 2)
+        self.trace.close()
+        events = map(json.loads, self.path.read_text("utf8").splitlines())
+        click = next(e for e in events if e["type"] == "dispatch")
+        self.assertGreaterEqual(click["timestamp_ms"], click["due_ms"])
 
     def test_invalid(self):
         for action in [

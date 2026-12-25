@@ -1,6 +1,7 @@
 import asyncio
 import math
 from dataclasses import asdict
+from time import perf_counter
 
 from adapters.base import DesktopAdapter, ImmediateInput, point
 from core.action_chunk import QUOTE, Slice, validate
@@ -57,10 +58,9 @@ class Executor:
             if kind in ("send", "release") and isinstance(self.adapter, ImmediateInput):
                 # An asyncio timer cannot pre-empt a synchronous platform call.
                 # Check elapsed time before dispatching another slice instead.
-                clock = asyncio.get_running_loop().time
-                deadline = clock() + timeout
+                deadline = perf_counter() + timeout
                 self.adapter.send_now(*args)
-                if clock() > deadline:
+                if perf_counter() > deadline:
                     raise TimeoutError("synchronous input deadline exceeded")
                 return
             async with asyncio.timeout(timeout):
@@ -220,11 +220,14 @@ class Executor:
                 for i, s in enumerate(actions):
                     due = start + s.at_ms
                     delay = (due - self.log.now()) / 1000
-                    if delay > 0:
+                    deadline = perf_counter() + delay
+                    while delay > 0 and not self.stop.is_set():
                         try:
                             await asyncio.wait_for(self.stop.wait(), delay)
                         except TimeoutError:
-                            pass
+                            # Event-loop timers can wake early on Windows.
+                            # Only a high-resolution deadline authorizes dispatch.
+                            delay = deadline - perf_counter()
                     if self.stop.is_set():
                         reason = "interrupt"
                         break

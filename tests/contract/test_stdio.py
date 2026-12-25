@@ -60,6 +60,9 @@ class Framing(TestCase):
                     if log.exists() and '"type": "ack"' in log.read_text("utf8"):
                         break
                     time.sleep(0.05)
+                else:
+                    self.fail("initial press not acknowledged")
+                stop_deadline = time.perf_counter() + 9
                 for _ in range(8):
                     if proc.poll() is not None:
                         break
@@ -68,13 +71,25 @@ class Framing(TestCase):
                     except BrokenPipeError:
                         break
                     time.sleep(0.12)
-                self.assertNotEqual(proc.wait(timeout=9), 0)
-                self.assertIn(b"TimeoutError", proc.stderr.read())
+                # Release and control shutdown must not wait on stdout, browser
+                # process cleanup or the end of the parent stdin stream.
+                while time.perf_counter() < stop_deadline:
+                    if '"type": "closed"' in log.read_text("utf8"):
+                        break
+                    time.sleep(0.04)
+                else:
+                    self.fail("control session stayed active under backpressure")
                 events = [json.loads(row) for row in log.read_text("utf8").splitlines()]
                 self.assertEqual(events[-1]["type"], "closed")
                 self.assertEqual(
                     [e["button"] for e in events if e["type"] == "cleanup"], ["left"]
                 )
+                ack = next(e for e in events if e["type"] == "ack")
+                released = next(e for e in events if e["type"] == "cleanup")
+                self.assertLess(released["timestamp_ms"] - ack["timestamp_ms"], 4000)
+                self.assertLess(events[-1]["timestamp_ms"] - ack["timestamp_ms"], 5000)
+                self.assertNotEqual(proc.wait(timeout=15), 0)
+                self.assertIn(b"TimeoutError", proc.stderr.read())
             finally:
                 if proc.poll() is None:
                     proc.kill()

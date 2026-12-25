@@ -34,6 +34,8 @@ class Browser:
                 await getattr(m, op)(pixel(x, SIZE["width"]), pixel(y, SIZE["height"]))
             case "down" | "up":
                 await getattr(m, op)(button=value)
+            case "wheel":
+                await m.wheel(*value)
             case "keydown" | "keyup":
                 await getattr(k, op[3:])(value)
             case "type":

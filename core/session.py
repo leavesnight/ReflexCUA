@@ -22,7 +22,7 @@ def decode(request, policy=QUOTE):
         ):
             raise ValueError("invalid slice")
         op, v = row["op"], row["value"]
-        if op in ("move", "click"):
+        if op in ("move", "click", "wheel"):
             if type(v) not in (tuple, list) or len(v) != 2:
                 raise ValueError("expected coordinates")
             v = tuple(v)

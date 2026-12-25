@@ -74,6 +74,8 @@ async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **
     url = (BASE / "tasks" / task_id / "index.html").as_uri()
     if task_id == "rename":
         url += "?" + urlencode({"case": case, "seed": seed})
+    elif task_id == "motion" and case == "demonstrate":
+        url += "?demonstrate=1"
     (root / "frames").mkdir(parents=True)
     (root / "artifacts").mkdir()
     options = {"record_video_dir": root, "record_video_size": SIZE} if video else {}

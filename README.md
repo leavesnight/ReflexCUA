@@ -88,6 +88,13 @@ uv run --extra speech --extra microphone voice.py --model MODEL --mic-seconds 5
 - 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只有画布拖动期间才记录位移、滚轮和 WASD。用 `uv run python -m recorder.windows motion.jsonl --source human` 导出按时间切分的样本。手工导入时由采集人如实指定来源。画布自身时钟与执行器分开，不能直接跨时钟相减。
 - Beacon 输出独立的 screen.mp4、frames、manifest.json、events.jsonl、receipt.json 和 verdict.json。用 `uv run python -m benchmarks.report runs/windows/beacon/latest` 复算指标。采集与编码独立运行，视频为固定帧率，精确时间对齐以 video_frame.capture_ms 为准。
 
+## 人工示范和连续动作
+
+- `uv run collect.py --human` 打开专用离线页并录制该页视频。点“开始示范”后，按住鼠标左键在画布内拖动，可配合滚轮和 WASD。先松键，再松鼠标，最后点“结束并导出”。保留在 `runs/<平台>/demonstrations/capture-…/`。不录麦克风、系统桌面或其他应用键盘。
+- 声明来源为人时不运行策略。标记 `operator_declared` 表示操作者自报，不能证明操作者是真人。失焦、缺口、松键不完整或未移动的记录不产生正向动作窗。检查通过后有原始 motion.jsonl 和独立的 human-windows.jsonl。页面时钟从第一次按下起算。
+- `uv run collect.py --replay 示范目录` 只在全新离线画布回放一条完整拖动，报告顺序、每轴最大像素误差和相对时序 P95。拒绝画布外输入、自动重复按键、非像素滚动和超出当前上限的高频动作。多次拖动可采集，回放暂限 1 次且不超过 30 秒。
+- `uv run collect.py --self-test` 运行 10 个事件的无人值守组合键和滚轮测试，来源为 Agent。自测和回放使用临时目录，不会写入人工批次。用 `uv run python -m benchmarks.motion --repeat 4` 比较单步和不同分块长度。
+
 ## 回放和训练导出
 
 对当前版本的报价、改名、拖拽、Blender 和 Beacon 运行结果，指定一个或多个批次目录。下例在 Windows 上使用。虚拟机替换为 `runs/linux`。输出文件必须是新文件。

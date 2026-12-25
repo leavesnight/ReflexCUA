@@ -5,15 +5,31 @@ main{width:800px;margin:32px auto}
 canvas{display:block;background:#1b3946;border-radius:12px;touch-action:none;cursor:crosshair}
 button{font:inherit;background:#88eed2;color:#102b38;padding:12px 32px;border:0;border-radius:8px}
 footer{display:flex;margin-top:16px;justify-content:space-between;align-items:center}
+button:disabled{opacity:.45}
+#start{background:#ffcc91}
+#consent{font-size:14px;color:#c3d9dd}
 </style>
 <main><h2>连续动作练习</h2>
 <p>左键拖动时记录位移、滚轮和 WASD。松开后可导出，刷新清空。</p>
 <canvas tabindex="0" width="800" height="360"></canvas>
-<footer><button disabled>导出 JSONL</button><output>等待拖动</output></footer></main>
+<footer><button disabled>导出 JSONL</button><output>等待拖动</output><button id="start" hidden>开始示范</button></footer>
+<p id="consent" hidden>只录当前练习页。请先点开始，完成后松开所有按键再导出。关闭窗口可中止。</p></main>
 <script>
 const pad=document.querySelector('canvas'),ctx=pad.getContext('2d'),btn=document.querySelector('button'),statusBox=document.querySelector('output')
 ctx.strokeStyle='#88eed2';ctx.lineWidth=4;ctx.lineCap='round'
-let active=null,start,rows=[]
+const demo=new URLSearchParams(location.search).has('demonstrate'),arm=document.querySelector('#start')
+let active=null,start,rows=[],ready=!demo,keys=new Set()
+if(demo){
+  document.querySelector('#consent').hidden=false
+  arm.hidden=false
+  btn.textContent='结束并导出'
+  statusBox.textContent='尚未开始'
+  arm.onclick=e=>{
+    if(!e.isTrusted)return
+    ready=true;arm.disabled=true;arm.textContent='已开始'
+    statusBox.textContent='可以拖动了'
+  }
+}
 function record(e,op){
  const r=pad.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top
  rows.push({seq:rows.length+1,timestamp_ms:e.timeStamp-start,op,x,y,dx:e.movementX,dy:e.movementY,buttons:e.buttons,width:800,height:360})
@@ -22,13 +38,13 @@ function record(e,op){
  if(op==='move'){ctx.lineTo(x,y);ctx.stroke()}
 }
 pad.onpointerdown=e=>{
- if(active!==null||e.button!==0)return
+ if(!ready||active!==null||e.button!==0||!e.isTrusted)return
  active=e.pointerId;pad.focus({preventScroll:true});pad.setPointerCapture(active);btn.disabled=true
  if(!rows.length)start=e.timeStamp
  record(e,'down')
 }
 pad.onpointermove=e=>{
- if(active!==e.pointerId)return
+ if(active!==e.pointerId||!e.isTrusted)return
  const points=e.getCoalescedEvents?.()||[]
  for(const p of points.length?points:[e])record(p,'move')
 }
@@ -38,18 +54,25 @@ function extra(e,op,fields){
  rows.push({seq:rows.length+1,timestamp_ms:e.timeStamp-start,op,...fields})
 }
 pad.onkeydown=pad.onkeyup=e=>{
- if(['KeyW','KeyA','KeyS','KeyD'].includes(e.code)&&!e.ctrlKey&&!e.metaKey&&!e.altKey)
+ if(active===null||!e.isTrusted)return
+ if(['KeyW','KeyA','KeyS','KeyD'].includes(e.code)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+   if(e.type==='keydown'&&!e.repeat)keys.add(e.code)
+   else if(!keys.has(e.code))return
+   if(e.type==='keyup')keys.delete(e.code)
    extra(e,e.repeat?'repeat':e.type,{key:e.code})
+ }
 }
-pad.onwheel=e=>extra(e,'wheel',{dx:e.deltaX,dy:e.deltaY,unit:e.deltaMode})
+pad.onwheel=e=>{if(e.isTrusted)extra(e,'wheel',{dx:e.deltaX,dy:e.deltaY,unit:e.deltaMode})}
 pad.onblur=e=>{
- if(active!==null){extra(e,'gap',{});active=null;btn.disabled=false}
+ if(active!==null){extra(e,'gap',{});active=null;btn.disabled=false;keys.clear()}
 }
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
  if(active!==e.pointerId)return
- record(e,e.type==='pointerup'?'up':'gap');active=null;btn.disabled=false
+ record(e,e.type==='pointerup'&&!keys.size?'up':'gap');active=null;btn.disabled=false;keys.clear()
 }
 btn.onclick=()=>{
+ if(!ready||active!==null||!rows.length)return
+ if(demo){ready=false;btn.disabled=true;statusBox.textContent='采集结束'}
  const link=document.createElement('a')
  link.href=URL.createObjectURL(new Blob([rows.map(row=>JSON.stringify(row)).join('\n')+'\n']))
  link.download='motion.jsonl';link.click()

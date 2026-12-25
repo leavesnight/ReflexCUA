@@ -10,13 +10,14 @@ class ActionPolicy:
     hotkeys: tuple[str, ...] = ("Tab", "Shift+Tab", "Control+a", "Enter")
     held_keys: tuple[str, ...] = ()
     quote_digits: bool = True
+    scroll: bool = False
 
 
 QUOTE = ActionPolicy()
 BLENDER = ActionPolicy(
     (), ("Escape", "KP_1", "s", "2", "Return", "Control+z"), (), False
 )
-CANVAS = ActionPolicy((), (), ("Shift", "w", "a", "s", "d"), False)
+CANVAS = ActionPolicy((), (), ("Shift", "w", "a", "s", "d"), False, scroll=True)
 RENAME = ActionPolicy(
     ("终稿", "测试 01"), ("F2", "Control+a", "Escape", "Enter"), (), False
 )
@@ -61,6 +62,14 @@ def validate(actions, policy=QUOTE):
             case "down" | "up":
                 if v not in ("left", "middle", "right"):
                     raise ValueError("invalid button")
+            case "wheel":
+                if (
+                    not policy.scroll
+                    or type(v) not in (list, tuple)
+                    or len(v) != 2
+                    or any(type(n) is not int or abs(n) > 1200 for n in v)
+                ):
+                    raise ValueError("invalid scroll")
             case "keydown" | "keyup":
                 if v not in policy.held_keys:
                     raise ValueError("invalid held key")

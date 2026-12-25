@@ -1,14 +1,15 @@
+import argparse
 import asyncio
 import json
 import os
 from pathlib import Path
-from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
 from adapters.browser import SIZE, Browser
 from core.action_chunk import Slice
 from core.executor import Executor
+from recorder.batches import batch_dir
 from recorder.chunk_export import export, replay
 from recorder.input_stream import Trace
 
@@ -52,9 +53,7 @@ async def drag(browser, root, actions, interrupt):
     return chunks[-1], [(r["op"], r["x"], r["y"]) for r in rows]
 
 
-async def main():
-    root = BASE / "runs" / ("drag-" + uuid4().hex[:10])
-    print(root)
+async def main(root):
     block = [
         Slice(0, "down", "left"),
         *[Slice(i * 200 / 6, "move", (200 + i * 110, 450)) for i in range(1, 5)],
@@ -77,4 +76,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--collect", action="store_true", help="Keep a permanent batch")
+    args = parser.parse_args()
+    with batch_dir(BASE, "motion", args.collect) as root:
+        asyncio.run(main(root))

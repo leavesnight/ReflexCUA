@@ -27,6 +27,11 @@ uv run playwright install ffmpeg
 
 ## 看结果
 
+输出按 `runs/<平台>/<任务>/<批次>/` 存放。平台为 windows、linux 或 macos，任务为 quote 或 motion。两端演示成片统一存放在 `runs/reports/videos/`。
+
+- 默认调试只保留当前平台和任务最近一次成功的 `latest/`。失败时保留上一次成功结果，临时批次自动清理。不要把其他文件放进 latest。
+- 正式采集用 `uv run demo.py --repeat 5 --collect` 或 `uv run motion.py --collect`。每次创建独立的 capture 批次，失败时也保留现场。`--showcase` 自动归档。历史验收和演示素材分别用 acceptance 和 showcase 前缀保存。
+
 - 报价单每轮新建浏览器上下文，模拟点击和输入。正常 A=90、B=180，打断后 A=85、B=180。最后一个 wrong 用例故意提交旧价，只有验证器准确拒绝它，整批才通过。
 - 查看 runs 下对应批次的 summary.json。每次运行有 manifest.json、events.jsonl、frames、screen.mp4、artifacts/quote.csv 和 verdict.json。视频只录测试页。stop_ms 是脚本打断送达至停止确认的耗时，不含语音与识别。报价单在两步之间打断。
 - 拖拽演示预测 200 ms 共 6 片，约 80 ms 后请求停止。实际片数取决于调度。stop、replay、full 分别保存中断、回放和完整执行的帧与日志。motion.jsonl 来自画布收到的指针事件，时间从首次按下算起。chunks.jsonl 的 mask 只标记派发得到适配器确认的片，清理松键单记。回放结束释放仍持有的按钮，逐点比较画布路径。

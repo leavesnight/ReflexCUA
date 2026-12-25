@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 from adapters.browser import SIZE, Browser
 from core.action_chunk import Slice
 from core.executor import Executor
+from recorder.batches import batch_dir
 from recorder.input_stream import Trace
 from tasks.quote.verify import verify
 
@@ -117,9 +118,7 @@ async def run(browser, case, batch, pace=0):
     return result
 
 
-async def main(n, showcase=False):
-    batch = BASE / "runs" / uuid4().hex[:10]
-    print(batch, flush=True)
+async def main(batch, n, showcase=False):
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
@@ -139,8 +138,10 @@ async def main(n, showcase=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--collect", action="store_true", help="Keep a permanent batch")
     parser.add_argument("--showcase", action="store_true", help="Paced interrupt demo")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("repeat must be positive")
-    asyncio.run(main(args.repeat, args.showcase))
+    with batch_dir(BASE, "quote", args.collect or args.showcase) as batch:
+        asyncio.run(main(batch, args.repeat, args.showcase))

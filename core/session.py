@@ -1,9 +1,9 @@
 """Separate trusted controls from the narrow agent request protocol."""
 
-from core.action_chunk import Slice, validate
+from core.action_chunk import QUOTE, Slice, validate
 
 
-def decode(request):
+def decode(request, policy=QUOTE):
     if type(request) is not dict or set(request) != {"plan_id", "frame_id", "actions"}:
         raise ValueError("expected plan_id, frame_id and actions")
     if any(
@@ -26,10 +26,12 @@ def decode(request):
             if type(v) not in (tuple, list) or len(v) != 2:
                 raise ValueError("expected coordinates")
             v = tuple(v)
+        elif op == "wait" and v is None:
+            pass
         elif type(v) is not str:
             raise ValueError("expected key text")
         actions.append(Slice(row["at_ms"], op, v))
-    validate(actions)
+    validate(actions, policy)
     return tuple(actions)
 
 
@@ -41,11 +43,25 @@ class Session:
         self.closed = False
 
     async def step(self, request):
-        actions = decode(request)
+        actions = decode(request, self.ex.policy)
         if self.closed or self.owner != "agent":
             raise PermissionError("no agent control")
+        start = self.ex.log.now()
         count = await self.ex.step(request["plan_id"], request["frame_id"], actions)
+        stopped = self.ex.stop.is_set()
+        if request["plan_id"] != self.ex.plan and count == 0:
+            status = "STALE_PLAN"
+        elif stopped:
+            status = "STOPPED"
+        elif not count:
+            status = "STALE_FRAME"
+        else:
+            status = "ACK"
         return {
+            "status": status,
+            "start_ms": start,
+            "end_ms": self.ex.log.now(),
+            "post_frame_id": self.ex.frame if status == "ACK" else None,
             "executed_count": count,
             "plan_id": self.ex.plan,
             "frame_id": self.ex.frame,
@@ -56,13 +72,17 @@ class Session:
         if self.closed:
             raise RuntimeError("closed")
         self.epoch += 1
-        if takeover:
-            self.owner = "human"
+        if self.owner != "human":
+            self.owner = "human" if takeover else "paused"
         self.ex.log.emit("ownership", owner=self.owner, epoch=self.epoch)
-        await self.ex.interrupt(text, source)
+        return await self.ex.interrupt(text, source)
 
     async def resume(self, *, human_release=False):
-        if self.closed or (self.owner == "human" and not human_release):
+        if (
+            self.closed
+            or not self.ex.stop.is_set()
+            or (self.owner == "human" and not human_release)
+        ):
             raise PermissionError("human release required")
         epoch = self.epoch
         frame = await self.ex.resume()

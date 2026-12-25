@@ -2,20 +2,14 @@ import argparse
 import asyncio
 import json
 import os
-import platform
-import subprocess
 from pathlib import Path
 from uuid import uuid4
 
-import imageio_ffmpeg
 from playwright.async_api import async_playwright
 
-from adapters.browser import SIZE, Browser
 from core.action_chunk import Slice
-from core.executor import Executor
-from core.session import Session
+from core.episode import reset
 from recorder.batches import batch_dir
-from recorder.input_stream import Trace
 from tasks.quote.verify import verify
 
 BASE = Path(__file__).resolve().parent
@@ -23,7 +17,6 @@ BASE = Path(__file__).resolve().parent
 
 async def quote(session, page, case, root, pace=0):
     ex = session.ex
-    await ex.observe()
     await asyncio.sleep(pace * 1.6)
 
     async def act(op, value):
@@ -64,64 +57,12 @@ async def quote(session, page, case, root, pace=0):
 
 async def run(browser, case, batch, pace=0):
     root = batch / (case + "-" + uuid4().hex[:10])
-    (root / "artifacts").mkdir(parents=True)
-    (root / "frames").mkdir()
-    ctx = await browser.new_context(
-        viewport=SIZE, record_video_dir=root, record_video_size=SIZE, offline=True
-    )
-    page = await ctx.new_page()
-    trace = Trace(root)
-    url = (BASE / "tasks/quote/index.html").as_uri()
-    ex = Executor(Browser(page, root, expected_url=url), trace)
-    session = Session(ex)
-    page.on(
-        "download",
-        lambda d: trace.emit("submit", plan_id=ex.plan, name=d.suggested_filename),
-    )
-    manifest = dict(
-        episode_id=root.name,
-        task="quote",
-        case=case,
-        platform=platform.system(),
-        os_version=platform.platform(),
-        pace=pace,
-        adapter="chromium-headless",
-        version=browser.version,
-        clock="monotonic_ms",
-        source="fixture",
-        scale=1,
-        seed=0,
-        **SIZE,
-    )
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf8")
-    try:
-        await page.goto(url)
-        trace.emit("reset", scope="fresh_context")
+    async with reset(browser, root, "quote", case=case, pace=pace) as (
+        session,
+        page,
+        _,
+    ):
         await quote(session, page, case, root, pace)
-    finally:
-        try:
-            await session.close()
-            await ctx.close()
-        finally:
-            trace.close()
-    video = await page.video.path()
-    await asyncio.to_thread(
-        subprocess.run,
-        [
-            imageio_ffmpeg.get_ffmpeg_exe(),
-            "-loglevel",
-            "error",
-            "-i",
-            str(video),
-            "-pix_fmt",
-            "yuv420p",
-            "-c:v",
-            "libx264",
-            str(root / "screen.mp4"),
-        ],
-        check=True,
-    )
-    video.unlink()
     result = verify(root, case != "normal")
     print(root.name, result, flush=True)
     if result["reason"] != (["price mismatch"] if case == "wrong" else []):

@@ -1,9 +1,10 @@
 """Only the caller may commit. Planners receive immutable observations."""
 
 import asyncio
-from contextlib import suppress
 from enum import Enum
 from time import perf_counter
+
+from core.timing import Schedule
 
 
 class Result(Enum):
@@ -18,12 +19,13 @@ class Paused(RuntimeError):
 
 
 class Router:
-    def __init__(self, trace, planners, budget_s=3):
+    def __init__(self, trace, planners, budget_s=3, *, preplan_ttl_s=3.0):
         self.log = trace
         self.planners = planners
         self.start = 1
         self.streak = 0
         self.budget = budget_s
+        self.ttl = preplan_ttl_s
 
     async def choose(self, level, scene, excluded):
         started = perf_counter()
@@ -51,17 +53,44 @@ class Router:
     async def _route(self, scene, inspect, commit, retry_safe, speculate, recover):
         pending = None
         excluded = set()
-        if retry_safe and speculate and self.start < 3:
-            self.log.emit("preplan", level=3)
-            pending = asyncio.create_task(self.choose(3, scene, ()))
+        schedule = (
+            speculate
+            if isinstance(speculate, Schedule)
+            else Schedule("parallel" if speculate else "serial")
+        )
+        start_at = {"serial": None, "parallel": self.start, "after_miss": 2}[
+            schedule.mode
+        ]
+        wake = asyncio.Event()
+
+        async def warm():
+            if schedule.delay_ms > 0:
+                try:
+                    await asyncio.wait_for(wake.wait(), schedule.delay_ms / 1000)
+                except TimeoutError:
+                    pass
+            self.log.emit(
+                "preplan", level=3, mode=schedule.mode, delay_ms=schedule.delay_ms
+            )
+            return await self.choose(3, scene, ())
+
         try:
-            if pending:
-                await asyncio.sleep(0)
             for level in range(self.start, 4):
+                if retry_safe and level == start_at and level < 3:
+                    expiry = perf_counter() + self.ttl
+                    pending = asyncio.create_task(warm())
+                    await asyncio.sleep(0)
                 if level == 3 and pending:
+                    # A real miss takes priority over any remaining delay.
+                    wake.set()
                     tile = await pending
-                    if tile in excluded:
+                    if perf_counter() > expiry:
+                        self.log.emit("discard_preplan", reason="expired")
                         tile = await self.choose(level, scene, excluded)
+                    elif type(tile) is int and tile in excluded:
+                        tile = await self.choose(level, scene, excluded)
+                    elif tile is not None:
+                        self.log.emit("reuse_preplan", level=level)
                 else:
                     tile = await self.choose(level, scene, excluded)
                 if tile is None:
@@ -97,5 +126,5 @@ class Router:
                 if not pending.done():
                     pending.cancel()
                     self.log.emit("cancel_preplan", level=3)
-                with suppress(asyncio.CancelledError):
-                    await pending
+                # Consume the child's cancellation without swallowing caller cancellation.
+                await asyncio.gather(pending, return_exceptions=True)

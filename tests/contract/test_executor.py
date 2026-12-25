@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
-from core.action_chunk import Slice, pixel, validate
+from core.action_chunk import CANVAS, Slice, pixel, validate
 from core.executor import Executor
 from recorder.chunk_export import export, replay
 from recorder.input_stream import Trace
@@ -124,3 +124,46 @@ class Contract(IsolatedAsyncioTestCase):
                 1, 1, [Slice(0, "down", "left"), Slice(30, "up", "right")]
             )
         self.assertEqual(self.fake.sent, [])
+
+    async def test_held_keys_across_chunks(self):
+        self.ex.policy = CANVAS
+        block = [
+            Slice(0, "keydown", "Shift"),
+            Slice(2, "keydown", "w"),
+            Slice(3, "down", "middle"),
+        ]
+        self.assertEqual(await self.ex.step(1, 1, block), 3)
+        with self.assertRaises(ValueError):
+            await self.ex.step(1, 2, [Slice(0, "keydown", "w")])
+        self.assertEqual(await self.ex.step(1, 2, [Slice(0, "keyup", "w")]), 1)
+        await self.ex.interrupt("stop")
+        self.assertEqual(self.ex.held, set())
+        self.assertEqual(
+            self.fake.sent[-3:], [("keyup", "w"), ("keyup", "Shift"), ("up", "middle")]
+        )
+
+    async def test_partial_release_failure(self):
+        self.ex.policy = CANVAS
+        await self.ex.step(1, 1, [Slice(0, "keydown", "w"), Slice(0, "down", "middle")])
+
+        async def send(op, value):
+            if value == "w":
+                raise OSError("lost")
+            self.fake.sent.append((op, value))
+
+        self.fake.send = send
+        with self.assertRaises(ExceptionGroup):
+            await self.ex.interrupt("stop")
+        self.assertTrue(self.ex.stop.is_set())
+        self.assertEqual(self.ex.held, {"key:w"})
+        self.assertEqual(self.fake.sent[-1], ("up", "middle"))
+
+    async def test_capture_failure_not_trainable(self):
+        async def fault(path):
+            raise OSError("lost")
+
+        self.fake.capture = fault
+        with self.assertRaises(OSError):
+            await self.ex.step(1, 1, [Slice(0, "move", (1, 1))])
+        self.trace.close()
+        self.assertEqual(list(export(self.path)), [])

@@ -1,5 +1,5 @@
 import json
-from queue import SimpleQueue
+from queue import Full, Queue
 from threading import Thread
 from time import perf_counter_ns
 
@@ -7,11 +7,13 @@ from time import perf_counter_ns
 class Trace:
     """Single producer on the executor event loop, ordered disk writer."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, capacity=4096):
         self.start = perf_counter_ns()
         self.seq = 0
-        self.q = SimpleQueue()
-        self.stream = (root / "events.jsonl").open("x", encoding="utf8")
+        self.q = Queue(maxsize=capacity)
+        self.root = root
+        self.closed = False
+        self.stream = (root / "events.jsonl").open("x", encoding="utf8", buffering=1)
         self.error = None
         self.worker = Thread(target=self.write)
         self.worker.start()
@@ -20,12 +22,17 @@ class Trace:
         return (perf_counter_ns() - self.start) / 1e6
 
     def emit(self, kind, source="system", **data):
+        if self.closed or self.error:
+            raise OSError("event writer unavailable") from self.error
         self.seq += 1
-        self.q.put(
-            dict(
-                seq=self.seq, timestamp_ms=self.now(), type=kind, source=source, **data
-            )
+        row = dict(
+            seq=self.seq, timestamp_ms=self.now(), type=kind, source=source, **data
         )
+        try:
+            self.q.put_nowait(row)
+        except Full as exc:
+            self.error = OSError("event queue overflow")
+            raise self.error from exc
 
     def write(self):
         try:
@@ -36,7 +43,17 @@ class Trace:
             self.error = e
 
     def close(self):
-        self.q.put(None)
-        self.worker.join()
+        if not self.closed:
+            self.closed = True
+            while self.worker.is_alive():
+                try:
+                    self.q.put(None, timeout=0.1)
+                    break
+                except Full:
+                    continue
+            self.worker.join()
         if self.error:
+            (self.root / "INCOMPLETE").write_text(
+                "event stream unavailable", encoding="utf8"
+            )
             raise self.error

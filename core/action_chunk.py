@@ -3,6 +3,23 @@ from math import isfinite
 
 
 @dataclass(frozen=True)
+class ActionPolicy:
+    """A task owner chooses the input alphabet. It is never set by a request."""
+
+    texts: tuple[str, ...] = ()
+    hotkeys: tuple[str, ...] = ("Tab", "Shift+Tab", "Control+a", "Enter")
+    held_keys: tuple[str, ...] = ()
+    quote_digits: bool = True
+
+
+QUOTE = ActionPolicy()
+CANVAS = ActionPolicy((), (), ("Shift", "w", "a", "s", "d"), False)
+RENAME = ActionPolicy(
+    ("终稿", "测试 01"), ("F2", "Control+a", "Escape", "Enter"), (), False
+)
+
+
+@dataclass(frozen=True)
 class Slice:
     at_ms: float
     op: str
@@ -15,12 +32,17 @@ def pixel(n, size):
     return round(n * (size - 1) / 1000)
 
 
-def validate(actions):
+def validate(actions, policy=QUOTE):
     if not 1 <= len(actions) <= 128:
         raise ValueError("invalid block size")
     last = 0
     for s in actions:
-        if not isfinite(s.at_ms) or not last <= s.at_ms <= 1000:
+        if (
+            type(s.at_ms) not in (int, float)
+            or not 0 <= s.at_ms <= 1000
+            or not isfinite(s.at_ms)
+            or s.at_ms < last
+        ):
             raise ValueError("invalid slice time")
         last = s.at_ms
         v = s.value
@@ -36,22 +58,29 @@ def validate(actions):
             case "down" | "up":
                 if v not in ("left", "middle", "right"):
                     raise ValueError("invalid button")
+            case "keydown" | "keyup":
+                if v not in policy.held_keys:
+                    raise ValueError("invalid held key")
+            case "wait":
+                if len(actions) != 1 or v is not None:
+                    raise ValueError("wait requires a single delay without payload")
             case "type":
                 if (
-                    len(actions) > 1
-                    or not isinstance(v, str)
-                    or not v.isascii()
-                    or not v.isdigit()
-                    or len(v) > 5
+                    len(actions) != 1
+                    or type(v) is not str
+                    or not (
+                        v in policy.texts
+                        or (
+                            policy.quote_digits
+                            and v.isascii()
+                            and v.isdigit()
+                            and len(v) <= 5
+                        )
+                    )
                 ):
-                    raise ValueError("quote digits only")
+                    raise ValueError("text not authorized for task")
             case "hotkey":
-                if len(actions) > 1 or v not in (
-                    "Tab",
-                    "Shift+Tab",
-                    "Control+a",
-                    "Enter",
-                ):
+                if len(actions) != 1 or v not in policy.hotkeys:
                     raise ValueError("invalid key")
             case _:
                 raise ValueError("unsupported operation")

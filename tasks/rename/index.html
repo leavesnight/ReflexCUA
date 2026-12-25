@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>稿件库 · 改名练习</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f0f3fa;font:15px "Segoe UI","Microsoft YaHei",sans-serif;color:#182237}
+header{height:77px;background:#141e34;color:white;display:flex;align-items:center;gap:18px;padding:0 48px}
+header b{font-size:21px;letter-spacing:2px}
+header span{color:#9baec8;letter-spacing:2px;font-size:12px}
+header em{margin-left:auto;border:1px solid #38435b;border-radius:7px;padding:7px 12px;color:#9ff5ce;font:13px monospace}
+main{margin:32px 48px}
+nav{font-size:13px;color:#6d7c93} nav b{color:#1e293b}
+h1{margin:16px 0 22px;font-size:29px;letter-spacing:1px}
+article{position:absolute;top:208px;left:48px;width:864px;height:300px;border:1px solid #dfe5f0;background:white;border-radius:18px;box-shadow:0 8px 28px #20315608}
+figure{position:absolute;margin:0;left:26px;top:26px;height:246px;width:200px;background:linear-gradient(145deg,#4c528f,#88bde9 60%,#f1d1cd);border-radius:11px;overflow:hidden}
+figure::before,figure::after{content:'';position:absolute;border:1.5px solid #fff8;width:210px;height:210px;border-radius:50%;top:92px;left:-14px;box-shadow:0 12px #fff2,0 24px #fff2,0 36px #fff2}
+figure::after{top:117px;left:58px;background:#1c256145}
+figure strong{display:block;color:white;letter-spacing:3px;margin:22px;font-size:14px}
+article>section{position:absolute;left:267px;top:31px}
+label{color:#62718b;font-size:14px}
+#name,input{display:block;margin:13px 0 18px;font:bold 30px "Microsoft YaHei",sans-serif;width:437px;line-height:56px;height:60px}
+input{border:3px solid #d8dde6;border-radius:7px;padding:0 14px}
+input:focus{border-color:#3067ec;outline:none}
+small{font-size:14px;color:#77849c}
+button{border:0;border-radius:7px;font:bold 15px "Microsoft YaHei",sans-serif;cursor:pointer;background:#edf1f8;color:#384664;height:48px;width:124px}
+#prior{background:#e2e8fe;color:#3955ab;position:absolute;left:696px;top:76px}
+#tools{position:absolute;top:201px;left:267px;display:flex;gap:16px}
+.edit{background:#175cba;color:white}
+#ok{background:#087857;color:white}
+aside{position:absolute;top:77px;right:0;width:326px;height:563px;background:white;padding:34px;box-shadow:-10px 10px 48px #1024471a;border-left:6px solid #e88537}
+aside h2{margin-top:8px} aside p{margin-top:35px;border-bottom:1px solid #e4e8ee;padding-bottom:20px}
+aside button{margin-top:25px}
+footer{position:absolute;left:50px;top:552px;display:flex;gap:14px;align-items:center;color:#5b6a81}
+#state{background:#64748b;padding:8px 18px;color:white;border-radius:6px;font-weight:bold}
+[hidden]{display:none!important}
+</style>
+<header><b>REFLEX</b><span> /  LOCAL WORKSPACE</span><em>OFFLINE</em></header>
+<main>
+<nav>个人工作区　 /　 项目素材　 /　 <b>稿件库</b></nav>
+<h1>稿件详情</h1>
+<article>
+<figure><strong>STUDY<br>01 — 26</strong></figure>
+<section><label for="field">稿件名称</label><b id="name">初稿</b><input id="field" maxlength="12" value="初稿" hidden autocomplete="off"><small id="hint">上次编辑于今天　 ·　 未发布</small></section>
+<button id="prior">稿件设置</button>
+<div id="tools"></div>
+</article>
+<footer><span id="state">浏览中</span><span id="note">选择一项操作，或按 F2 快速修改名称。</span></footer>
+</main>
+<aside hidden><small>PROPERTIES</small><h2>详细信息</h2><p>类型　　　项目稿件</p><p>状态　　　未发布</p><p>版本　　　第 1 版</p><button id="back">关闭　Esc</button></aside>
+<script>
+const $ = id => document.getElementById(id)
+const params = new URLSearchParams(location.search)
+const mode = params.get('case'), slot = Number(params.get('seed')) % 3
+const panel = document.querySelector('aside'), field = $('field'), title = $('name')
+let submissions = 0
+function setStatus(text, color, note) {
+  $('state').textContent = text
+  $('state').style.background = color
+  $('note').textContent = note
+}
+function edit(){
+  if (!panel.hidden || submissions) return
+  title.hidden = true
+  field.hidden = false
+  field.focus()
+  $('prior').hidden = true
+  $('tools').innerHTML = '<button class="edit" id="save">保存更改</button>'
+  $('save').onclick = submit
+  setStatus('编辑中','#3067ec','输入新名称，按 Enter 保存。')
+}
+function submit(){
+  if (field.hidden || !panel.hidden) return
+  submissions++
+  title.textContent = field.value
+  title.hidden = false
+  field.hidden = true
+  $('tools').replaceChildren()
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({name:title.textContent, submissions})],{type:'application/json'}))
+  a.download = 'receipt.json'
+  a.click()
+  if(mode==='timeout') setStatus('同步中','#64748b','暂未收到界面确认，请先查询回执。')
+  else setStatus('已保存','#087857','名称已更新　 ·　 本地回执已生成')
+}
+function closePanel(){
+  if(mode==='locked') return
+  panel.hidden = true
+  document.activeElement.blur()
+}
+$('back').onclick = closePanel
+$('prior').onclick = () => {
+  if(mode==='direct') return edit()
+  panel.hidden = false
+  $('back').focus()
+}
+for(let i=0;i<3;i++){
+  const b = document.createElement('button')
+  if (i===slot && mode!=='missing'){
+    b.className = 'edit'
+    b.textContent = '✎　重命名'
+    b.onclick = edit
+  } else {
+    b.textContent = ['预览','版本记录','归档信息'][i]
+    b.onclick = $('prior').onclick
+  }
+  $('tools').append(b)
+}
+document.addEventListener('keydown',e=>{
+  if(e.key==='F2'){
+    e.preventDefault()
+    if(mode==='shortcut' || mode==='wait-stop') edit()
+  }
+  if(e.key==='Escape' && !panel.hidden) closePanel()
+  if(e.key==='Enter' && document.activeElement===field) submit()
+})
+</script>
+</html>

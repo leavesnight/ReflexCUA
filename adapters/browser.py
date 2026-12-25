@@ -8,7 +8,7 @@ class Browser:
 
     def __init__(self, page, root, *, expected_url=None):
         self.page, self.root = page, root
-        self.url = expected_url or (page.url if page.url.startswith("file:") else None)
+        self.url = expected_url or page.url
 
     async def capture(self, path):
         self.guard()
@@ -16,15 +16,16 @@ class Browser:
 
     def guard(self):
         if (
-            not self.url
+            not self.url.startswith("file:")
             or self.page.is_closed()
             or self.page.url != self.url
             or len(self.page.context.pages) != 1
+            or self.page.viewport_size != SIZE
         ):
             raise RuntimeError("task page changed")
 
     async def send(self, op, value):
-        if op != "up":
+        if op not in ("up", "keyup"):
             self.guard()
         m, k = self.page.mouse, self.page.keyboard
         match op:
@@ -33,8 +34,11 @@ class Browser:
                 await getattr(m, op)(pixel(x, SIZE["width"]), pixel(y, SIZE["height"]))
             case "down" | "up":
                 await getattr(m, op)(button=value)
+            case "keydown" | "keyup":
+                await getattr(k, op[3:])(value)
             case "type":
-                await k.type(value)
+                # UTF-8 composition is local to this page. No global clipboard.
+                await k.insert_text(value)
             case "hotkey":
                 await k.press(value)
             case _:

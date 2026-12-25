@@ -5,6 +5,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | 任务 | 输入和控制 | 验收依据 |
 |---|---|---|
 | quote | 固定策略填写两项报价，提交前改口 | CSV、单次下载回执、旧计划被拒绝 |
+| rename | 尝试快捷键，误开面板后回退，重新定位并填入“终稿” | 回退前后截图、输入焦点、名称与提交次数 |
 | motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
 | bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
@@ -19,6 +20,9 @@ uv run playwright install --only-shell chromium
 uv run python -m unittest discover -s tests/contract -v
 uv run demo.py --repeat 5
 uv run demo.py --showcase
+uv run rename.py --case all
+uv run rename.py --showcase --seed 11
+uv run python -m benchmarks.preplan --repeat 6
 uv run motion.py
 uv run beacon.py --seed 42
 ```
@@ -37,7 +41,7 @@ uv run playwright install ffmpeg
 
 Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口所属进程并给任务画布发数字键，不切换日常桌面。Linux 需要 PATH 下的 Xvfb 和 xauth。每次创建单独的 X 显示器，限制在该显示器上使用 XTEST 点击。进程退出即清理。本任务只适配自带的 800 × 500 窗口。
 
-开启原生集成测试后再运行上方 unittest 命令。PowerShell 使用 `$env:REFLEX_NATIVE_TEST='1'`，Linux 使用 `export REFLEX_NATIVE_TEST=1`。默认跳过需要图形环境的这一项。
+集成测试默认跳过。要实跑 Beacon，PowerShell 使用 `$env:REFLEX_NATIVE_TEST='1'`，Linux 使用 `export REFLEX_NATIVE_TEST=1`。同样设置 `REFLEX_BROWSER_TEST=1` 可增加离线 Chromium 的 8 个改名场景。设置后再次运行上方 unittest 命令。
 
 在已有 VirtualBox 来宾内放好同版项目、依赖和 Xvfb。宿主执行 `uv run python vmcheck.py VM名称 --folder ReflexCUA --port 2222`，按需替换名称和目录。脚本只检查运行状态、本机 SSH 转发规则和来宾虚拟化标识，再运行固定测试集。SSH 需预先认证，目录参数为来宾用户主目录的一级子目录。脚本不启动虚拟机，不改快照和转发配置。
 
@@ -49,6 +53,7 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 - 正式采集用 `uv run demo.py --repeat 5 --collect` 或 `uv run motion.py --collect`。每次创建独立的 capture 批次，失败时也保留现场。`--showcase` 自动归档。历史验收和演示素材分别用 acceptance 和 showcase 前缀保存。
 
 - 报价单每轮新建浏览器上下文，模拟点击和输入。正常 A=90、B=180，打断后 A=85、B=180。最后一个 wrong 用例故意提交旧价，只有验证器准确拒绝它，整批才通过。
+- `uv run rename.py` 默认走完整回退路径，`--case all` 还会测快捷键、直接定位、界面未确认保存、面板关不掉、回退时停止、入口缺失以及等待时取消已排队的保存。后四项通过条件是暂停且零提交。看 `verdict.json` 中的 `passed` 和 `task_success` 分别判断测试与任务结果。L3 默认用视觉规则，`--delay-ms` 只模拟额外延迟。
 - 查看 runs 下对应批次的 summary.json。每次运行有 manifest.json、events.jsonl、frames、screen.mp4、artifacts/quote.csv 和 verdict.json。视频只录测试页。stop_ms 是脚本打断送达至停止确认的耗时，不含语音与识别。报价单在两步之间打断。
 - 拖拽演示预测 200 ms 共 6 片，约 80 ms 后请求停止。实际片数取决于调度。stop、replay、full 分别保存中断、回放和完整执行的帧与日志。motion.jsonl 来自画布收到的指针事件，时间从首次按下算起。chunks.jsonl 的 mask 只标记派发得到适配器确认的片，清理松键单记。回放结束释放仍持有的按钮，逐点比较画布路径。
 - 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只有画布拖动期间才记录位移、滚轮和 WASD。用 `uv run python -m recorder.windows motion.jsonl --source human` 导出按时间切分的样本。手工导入时由采集人如实指定来源。画布自身时钟与执行器分开，不能直接跨时钟相减。

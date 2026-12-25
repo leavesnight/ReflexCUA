@@ -88,3 +88,18 @@ uv run --locked python -m recorder.todo_compare runs/windows/todo_terminal/lates
 ```
 
 回放器先复验每条单例的截图、指令和回执，再核对各路的任务、浏览器与起始截图。批量报告只校验种子、目标行、起始截图摘要和计数等一致性。旧版报告缺少平台、浏览器和资源版本时跳过对应字段。批量结果无法从 JSON 还原逐帧过程。
+
+## 从 Windows 操作 VirtualBox 里的 Ubuntu
+
+另做了一次独立的跨系统传输测试，未计入上面的 8 组。Ubuntu 运行离线浏览器、Bridge 和验收器。Windows 端接收原始截图，Codex 每次看图后返回一条命令。传输程序只负责解码 PNG 和封装指令，不读取控件，也不代选动作。
+
+1. 在来宾内准备同一版本的仓库、浏览器和 TodoMVC 静态资源。下方用 SSH 别名 `vm` 和来宾目录 `~/ReflexCUA` 举例。需要指定浏览器时，在远端同一个 shell 设置 `REFLEX_CHROME`。
+2. 由可信启动器运行下列命令。把 SSH 的标准输入输出直接接到控制器的二进制管道，标准错误单独保留。不要从终端画面复制长行。即使用了 `ssh -T`，本地终端仍可能折行或截断图片。
+
+```sh
+ssh -T vm 'cd ~/ReflexCUA && .venv/bin/python -u visual.py --driver pipe --seed 176539420'
+```
+
+3. 按换行读取一条 JSON。含 `verdict` 时结束。否则严格解码 `png_base64`，展示原图和当前目标。图片损坏时停止发指令。将控制器给出的一条命令与原包的序号、帧号和计划号一起返回，换行后刷新输出。参见[消息格式](CUA.md#逐帧视觉决策)。不要把 SSH 权限交给策略端。
+
+这次用终端转发首图时未能显示，尚未执行动作。改用原始管道并以相同种子重新启动。首轮只勾选 Print agenda，改口后只勾选 Render map。两轮分别执行 7 和 2 个动作，另有两次 END，均通过。在来宾内用 `.venv/bin/python -m tasks.todo.verify runs/linux/todo_pipe/latest` 复验也通过。

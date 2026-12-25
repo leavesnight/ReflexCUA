@@ -18,6 +18,7 @@ NAMES = {
     "beacon": "信号游戏",
 }
 CASES = {
+    "voice": "语音制动测试",
     "orbit": "转动与恢复视角",
     "recover": "回退后接管",
     "shortcut": "快捷键生效",

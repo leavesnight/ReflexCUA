@@ -11,5 +11,14 @@ dependencies = [
     "httpx==0.28.1",
 ]
 
+[project.optional-dependencies]
+speech = [
+    "numpy>=1.26,<3",
+    "sherpa-onnx==2.0.4",
+]
+microphone = [
+    "sounddevice==0.5.6",
+]
+
 [dependency-groups]
 dev = ["ruff==0.17.8"]

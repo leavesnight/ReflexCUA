@@ -188,7 +188,7 @@ def check_events(rows, policy, root=None, size=None):
         elif k == "cleanup":
             require(r["button"] in held and r["source"] == "system", "cleanup pairing")
             held.remove(r["button"])
-        elif k in ("video_gap", "capture_error", "record_error"):
+        elif k in ("video_gap", "audio_gap", "capture_error", "record_error"):
             raise ValueError("recording gap")
         elif k == "closed":
             closed = True

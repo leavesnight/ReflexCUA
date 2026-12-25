@@ -11,7 +11,15 @@ from uuid import uuid4
 
 @contextmanager
 def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
-    if task not in ("quote", "motion", "beacon", "bridge", "rename", "blender"):
+    if task not in (
+        "quote",
+        "motion",
+        "beacon",
+        "bridge",
+        "rename",
+        "blender",
+        "voice",
+    ):
         raise ValueError("Unknown task")
     system = platform.system().lower()
     parent = base / "runs" / ("macos" if system == "darwin" else system) / task

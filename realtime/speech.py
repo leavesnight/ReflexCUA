@@ -11,8 +11,9 @@ ACK = frozenset(("嗯", "嗯嗯", "好的", "好", "ok", "对", "嗯对"))
 
 
 class SpeechGate:
-    def __init__(self, session):
+    def __init__(self, session, *, keep_text=True):
         self.session = session
+        self.keep_text = keep_text
         self.seen = set()
         self.early = {}
 
@@ -42,7 +43,9 @@ class SpeechGate:
             kind = "cancel"
         elif words in TAKEOVER:
             kind = "takeover"
-        elif words in STOP:
+        elif words in STOP or words.startswith(
+            ("等一下", "先停一下", "停一下", "先别点", "不要提交")
+        ):
             kind = "pause"
         elif not final:
             return "buffer"
@@ -50,8 +53,10 @@ class SpeechGate:
             return "ignore"
         elif words in ACK:
             kind = "backchannel"
-        else:
+        elif words.startswith(("改", "换", "请把", "把", "调整", "change", "replace")):
             kind = "correction"
+        else:
+            kind = "pause"
         prior = self.early.pop(turn, None)
         if not final:
             self.early[turn] = kind
@@ -64,6 +69,6 @@ class SpeechGate:
             if kind == "cancel":
                 self.session.cancelled = True
             await self.session.interrupt(
-                text if final else kind, "asr", kind == "takeover"
+                text if final and self.keep_text else kind, "asr", kind == "takeover"
             )
         return kind

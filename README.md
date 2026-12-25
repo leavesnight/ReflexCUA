@@ -9,6 +9,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
 | blender | 在 Ubuntu 独立显示器转动视角，中途停下，恢复后缩放并撤销 | 选中轮廓、缩放字段、平台中键状态和旧动作派发数 |
+| voice | 离线中文识别，报价页等待定稿 | 部分转写期间拦住导出，零提交，默认不保存音频和原文 |
 | bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
 
 ## 快速运行
@@ -57,6 +58,20 @@ uv run python -m recorder.blender_video runs/linux/blender/latest --font /path/t
 
 测试只在新建的 1280 × 800 Xvfb 显示器操作。检查 PID、焦点和窗口尺寸后，执行器经 XTEST 发送鼠标中键、移动和受限按键。文字停止信号触发松键，虚拟显示器回读确认中键已释放。测试程序显式恢复后再执行新计划。独立检查点在画面稳定后测量，视频旁栏展示最近一次测量。界面版本、默认主题或分辨率变化可能导致验收失败。未使用 bpy、Python 控制台或应用内部数据。设置 `REFLEX_BLENDER=/path/to/blender` 可启用集成测试。
 
+### 离线语音打断
+
+选用 [sherpa-onnx 官方中文流式模型](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/zipformer-ctc-models.html)中的 [small int8 2025-04-01 包](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2)。解压至本地，下面以 MODEL 表示包含 model.int8.onnx 和 tokens.txt 的目录。模型和测试音频不随仓库分发。
+
+```sh
+uv run --extra speech voice.py --model MODEL --wav MODEL/test_wavs/0.wav
+```
+
+此命令读取已有单声道 16 kHz PCM16 WAV，不调用麦克风。按每 40 ms 一帧送入 CPU 识别。第一段部分转写到达时试一次导出，必须被拦住。普通讲话无法确认意图时暂停。默认日志只含转写长度、意图和时序。需要保存授权输入时显式加 `--keep-audio`。只在本人确认环境适合录音时使用下面这条可选命令，启用默认麦克风 5 秒。Linux 需要 PortAudio。实测用 WAV，未打开真实设备。
+
+```sh
+uv run --extra speech --extra microphone voice.py --model MODEL --mic-seconds 5
+```
+
 ## 看结果
 
 输出按 `runs/<平台>/<任务>/<批次>/` 存放。两端演示成片可集中存放在 `runs/reports/videos/`，不随 Git 分发。
@@ -91,4 +106,4 @@ ZIP 仅含 Agent 正向样本、动作前可用的 PNG 和校验清单。回执�
 
 测试框架负责页面初始化、截图、下载和清理。策略侧只提交键鼠动作，浏览器适配器用 Playwright 键鼠接口。当前是同进程测试夹具，不能隔离不可信 Agent。浏览器回执只表明调用完成，任务结果还需单独验收。禁止接入真实账号或敏感页面。
 
-详细协议、模型接入和验收范围见 [实现指南](docs/CUA.md)。目前未接入商业游戏、系统级录音、真实语音识别、macOS 原生桌面和自动快照恢复。
+详细协议、模型接入和验收范围见 [实现指南](docs/CUA.md)。目前未接入商业游戏、系统回放录制、macOS 原生桌面和自动快照恢复。

@@ -5,6 +5,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | 任务 | 输入和控制 | 验收依据 |
 |---|---|---|
 | quote | 固定策略填写两项报价，提交前改口 | CSV、单次下载回执、旧计划被拒绝 |
+| strict_quote | Ubuntu 上将报价策略放在独立进程，按截图逐步提案 | 每步独立审计、输入与截图核对、CSV 和外部文件指纹 |
 | rename | 尝试快捷键，误开面板后回退，重新定位并填入“终稿” | 回退前后截图、输入焦点、名称与提交次数 |
 | motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
@@ -102,6 +103,19 @@ uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/
 - `uv run collect.py --replay 示范目录` 只在全新离线画布回放一条完整拖动，报告顺序、每轴最大像素误差和相对时序 P95。拒绝画布外输入、自动重复按键、非像素滚动和超出当前上限的高频动作。多次拖动可采集，回放暂限 1 次且不超过 30 秒。
 - `uv run collect.py --self-test` 运行 10 个事件的无人值守组合键和滚轮测试，来源为 Agent。自测和回放使用临时目录，不会写入人工批次。用 `uv run python -m benchmarks.motion --repeat 4` 比较单步和不同分块长度。
 
+## 纯 GUI 采集与联调数据
+
+只有 `strict_quote.py` 生成 `gui_only` 批次。当前范围是 **Linux x86-64 的离线报价页和仓库内置的固定策略**。在专用来宾中准备 GCC、静态 libc、bubblewrap、strace 以及上面配置好的 Chromium。需要系统允许非特权用户命名空间。缺少依赖或审计失败会终止采集。
+
+```sh
+uv run strict_quote.py --repeat 5
+uv run python -m recorder.dataset --verify runs/linux/gui_only/latest/labels.zip --require-gui-only --audit-pin PIN
+```
+
+PIN 用采集控制台输出的 64 位 SHA-256 值替换。验收人应从可信采集方另行取得该值。仅有同目录里的自报哈希不能证明来源。正式留存加 `--collect`。启用这组集成测试可设置 `REFLEX_AUDIT_TEST=1`。隔离范围、信任前提和负例见 [实现指南](docs/CUA.md#纯-gui-采集的审计范围)。
+
+其余自动示例和旧包均标为 `fixture`，适合调试、回放及训练管线联调。两种模式不能混装，普通导出命令无权把历史数据提升为已审计数据。当前没有开放工具辅助模式。
+
 ## 回放和训练导出
 
 对当前版本的报价、改名、拖拽、Blender 和 Beacon 运行结果，指定一个或多个批次目录。下例在 Windows 上使用。虚拟机替换为 `runs/linux`。输出文件必须是新文件。
@@ -120,6 +134,6 @@ ZIP 仅含 Agent 正向样本、动作前可用的 PNG 和校验清单。回执�
 
 固定策略 → core/executor.py → adapters/browser.py → 本地任务页面。core/action_chunk.py 检查动作白名单、时序和归一化坐标。recorder/input_stream.py 异步写事件，recorder/chunk_export.py 按回执导出动作块。tasks/quote/verify.py 从 CSV 和事件独立验收。
 
-测试框架负责页面初始化、截图、下载和清理。策略侧只提交键鼠动作，浏览器适配器用 Playwright 键鼠接口。当前是同进程测试夹具，不能隔离不可信 Agent。浏览器回执只表明调用完成，任务结果还需单独验收。禁止接入真实账号或敏感页面。
+测试框架负责页面初始化、截图、下载和清理。策略侧只提交键鼠动作，浏览器适配器用 Playwright 键鼠接口。联调任务里的同进程策略没有独立的权限边界。浏览器回执只表明调用完成，任务结果还需单独验收。禁止接入真实账号或敏感页面。
 
 详细协议、模型接入和验收范围见 [实现指南](docs/CUA.md)。目前未接入商业游戏、系统回放录制、macOS 原生桌面和自动快照恢复。

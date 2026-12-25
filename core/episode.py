@@ -7,6 +7,7 @@ import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import imageio_ffmpeg
 
@@ -22,7 +23,8 @@ BASE = Path(__file__).resolve().parent.parent
 
 def metadata(root, task, case, seed, browser, **extra):
     manifest = {
-        "episode_id": root.name,
+        "episode_id": uuid4().hex,
+        "mode": "fixture",
         "task": task,
         "case": case,
         "platform": platform.system(),

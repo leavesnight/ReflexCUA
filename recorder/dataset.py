@@ -5,12 +5,14 @@ import csv
 import json
 import os
 from collections import Counter
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from core.action_chunk import pixel
+from adapters.audited_linux import PROFILE, policy_hash
+from core.action_chunk import BLENDER, CANVAS, QUOTE, RENAME, Slice, pixel, validate
+from recorder.audit import check_archived_group, validate_audit
 from recorder.chunk_export import chunks
 from recorder.evidence import asset, load, read_episode, require
 from recorder.windows import windows
@@ -176,8 +178,13 @@ def approved(root, meta, rows, verdict, blocks):
     return good
 
 
-def examples(root):
+def examples(root, *, audited=False):
     meta, rows, verdict = read_episode(root)
+    require(
+        (meta.get("mode") == "gui_only") == audited,
+        "cannot mix audited and fixture episodes",
+    )
+    proofs = validate_audit(root, meta, rows) if audited else {}
     blocks = list(chunks(rows))
     good = approved(root, meta, rows, verdict, blocks)
     frames = {r["frame_id"]: r for r in rows if r["type"] == "frame"}
@@ -216,6 +223,10 @@ def examples(root):
                 "label": {"actions": labels, "mask": b["mask"]},
             }
         )
+    if audited:
+        require(len(proofs) == len(samples), "unverified or incomplete decisions")
+        for sample in samples:
+            sample["proof"] = proofs[sample["chunk_id"]]
     return meta, samples, len(blocks) - len(samples)
 
 
@@ -238,26 +249,45 @@ def discover(paths):
 
 
 def build(paths, output):
+    return _publish(paths, output, audited=False)
+
+
+def digest_file(path):
+    with Path(path).open("rb") as f:
+        return file_digest(f, "sha256").hexdigest()
+
+
+def publish_audited(paths, output):
+    """Internal producer. Consumers must authenticate the pin out of band."""
+    return _publish(paths, output, audited=True)
+
+
+def _publish(paths, output, *, audited):
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "tmp.zip"
-        result = _write(paths, stage)
-        require(result == verify_archive(stage), "archive self-check")
+        result = _write(paths, stage, audited=audited)
+        pin = digest_file(stage) if audited else None
+        require(result == verify_archive(stage, audit_pin=pin), "archive self-check")
         # Publish only complete, verified archives. Never overwrite a previous capture.
         os.link(stage, output)
-        return result
+        return {**result, "audit_pin": pin} if audited else result
 
 
-def _write(paths, output):
+def _write(paths, output, *, audited):
     tasks = Counter()
     total = excluded = 0
     index = []
     digest = {}
+    ids = set()
     with ZipFile(output, "x", compression=ZIP_DEFLATED) as archive:
         for root in discover(paths):
-            meta, samples, skipped = examples(root)
+            meta, samples, skipped = examples(root, audited=audited)
+            if audited:
+                require(meta["episode_id"] not in ids, "duplicate episode identity")
+                ids.add(meta["episode_id"])
             total += 1
             excluded += skipped
             for sample in samples:
@@ -281,7 +311,10 @@ def _write(paths, output):
         digest["agent.jsonl"] = sha256(data).hexdigest()
         archive.writestr("agent.jsonl", data)
         summary = {
-            "format": "reflexcua/1",
+            "format": "reflexcua/2",
+            "mode": "gui_only" if audited else "fixture",
+            "profile": PROFILE if audited else None,
+            "policy_hash": policy_hash() if audited else None,
             "episodes": total,
             "samples": len(index),
             "excluded": excluded,
@@ -294,11 +327,32 @@ def _write(paths, output):
     return summary
 
 
-def verify_archive(path):
+def verify_archive(path, *, audit_pin=None, require_gui_only=False):
+    if audit_pin is not None:
+        require(
+            audit_pin == digest_file(path), "archive does not match trusted audit pin"
+        )
     with ZipFile(path) as z:
         m = json.loads(z.read("manifest.json"))
+        old = m["format"] == "reflexcua/1"
+        if old:
+            require("mode" not in m, "unexpected legacy mode")
+            m["mode"] = "fixture"
+        audited = m["mode"] == "gui_only"
+        if audited:
+            require(
+                audit_pin is not None
+                and m["profile"] == PROFILE
+                and len(m["policy_hash"]) == 64,
+                "trusted audit pin and supported policy required",
+            )
+        else:
+            require(
+                m["mode"] == "fixture" and not require_gui_only and audit_pin is None,
+                "missing independent GUI audit",
+            )
         require(
-            m["format"] == "reflexcua/1"
+            (old or m["format"] == "reflexcua/2")
             and len(set(z.namelist())) == len(z.namelist())
             and set(z.namelist()) == {"manifest.json", *m["sha256"]},
             "archive members",
@@ -311,19 +365,67 @@ def verify_archive(path):
             )
         rows = z.read("agent.jsonl").splitlines()
         require(len(rows) == m["samples"] > 0, "sample count")
+        counts = Counter()
+        used = set()
+        seen = set()
+        groups = {}
+        policies = {
+            "quote": QUOTE,
+            "rename": RENAME,
+            "motion": CANVAS,
+            "beacon": QUOTE,
+            "blender": BLENDER,
+        }
         for line in rows:
             s = json.loads(line)
             x, y = s["input"], s["label"]
             require(
                 s["source"] == "agent"
+                and s["task"] in policies
+                and type(s["episode"]) is int
+                and 1 <= s["episode"] <= m["episodes"]
+                and type(s["chunk_id"]) is int
+                and s["chunk_id"] > 0
+                and (s["episode"], s["chunk_id"]) not in seen
                 and x["image"] in m["sha256"]
                 and x["image"].startswith("frames/")
                 and x["available_ms"] <= x["prediction_ms"]
-                and all(b in (0, 1) for b in y["mask"])
+                and 0 < len(y["mask"]) <= 128
+                and any(y["mask"])
+                and all(type(b) is int and b in (0, 1) for b in y["mask"])
+                and y["mask"] == sorted(y["mask"], reverse=True)
                 and [a["slice"] for a in y["actions"]]
                 == [i for i, b in enumerate(y["mask"]) if b],
                 "invalid label",
             )
+            validate(
+                [Slice(0, a["op"], a["value"]) for a in y["actions"]],
+                policies[s["task"]],
+            )
+            seen.add((s["episode"], s["chunk_id"]))
+            counts[s["task"]] += 1
+            used.add(x["image"])
+            if audited:
+                require(
+                    s["task"] == "quote" and y["mask"] == [1],
+                    "unsupported audited task",
+                )
+                groups.setdefault(s["episode"], []).append(s)
+            else:
+                require("proof" not in s, "mixed evidence")
+        if audited:
+            require(
+                len(groups) == m["episodes"] and not m["excluded"],
+                "missing audited episode",
+            )
+            for group in groups.values():
+                check_archived_group(group, z)
+        require(
+            dict(counts) == m["per_task"]
+            and len(used) == m["unique_frames"]
+            and set(m["sha256"]) == {"agent.jsonl", *used},
+            "inconsistent archive totals",
+        )
         return {k: v for k, v in m.items() if k != "sha256"}
 
 
@@ -333,9 +435,22 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--output", type=Path)
     group.add_argument("--verify", type=Path)
+    parser.add_argument("--audit-pin", help="Trusted digest printed by strict_quote.py")
+    parser.add_argument("--require-gui-only", action="store_true")
     args = parser.parse_args()
     if args.output:
+        if args.audit_pin or args.require_gui_only:
+            parser.error("only strict_quote.py can collect the audited profile")
         if not args.paths:
             parser.error("provide one or more batches or episodes")
         build(args.paths, args.output)
-    print(json.dumps(verify_archive(args.verify or args.output), indent=2))
+    print(
+        json.dumps(
+            verify_archive(
+                args.verify or args.output,
+                audit_pin=args.audit_pin,
+                require_gui_only=args.require_gui_only,
+            ),
+            indent=2,
+        )
+    )

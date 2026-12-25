@@ -13,6 +13,7 @@ from uuid import uuid4
 def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
     if task not in (
         "quote",
+        "gui_only",
         "motion",
         "beacon",
         "bridge",

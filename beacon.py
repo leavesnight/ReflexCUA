@@ -6,6 +6,7 @@ import json
 import platform
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 from adapters.desktop import isolated
 from benchmarks.report import report
@@ -87,7 +88,7 @@ async def solve(adapter, log, planner, feed):
 async def run(root, seed, planner=shape):
     (root / "frames").mkdir()
     manifest = {
-        "episode_id": f"beacon-{seed}-{platform.system().lower()}",
+        "episode_id": uuid4().hex,
         "clock": "monotonic_ms",
         "audio_tracks": [],
         "source": "fixture",
@@ -97,7 +98,9 @@ async def run(root, seed, planner=shape):
         "seed": seed,
         "platform": platform.system(),
         "backend": planner.__name__,
-        "mode": "gui",
+        "mode": "fixture",
+        "scale": 1,
+        "reset_scope": "private_desktop",
         "size": [800, 500],
         "input": "win32-key" if sys.platform == "win32" else "x11-xtest",
     }

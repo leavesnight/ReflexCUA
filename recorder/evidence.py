@@ -39,6 +39,7 @@ def check_events(rows, policy, root=None, size=None):
     current = None
     paused = False
     stopped = set()
+    owner = "agent"
     closed = False
     cid = 0
     for seq, r in enumerate(rows, 1):
@@ -57,7 +58,11 @@ def check_events(rows, policy, root=None, size=None):
             "event order or timestamp",
         )
         last_t = t
-        if k == "interrupt":
+        if k == "ownership":
+            owner = r["owner"]
+            require(owner in ("human", "paused", "agent"), "unknown ownership")
+            require(owner != "agent" or not paused, "premature handback")
+        elif k == "interrupt":
             require(
                 r["old_plan_id"] == plan and r["plan_id"] == plan + 1,
                 "interrupt version",
@@ -165,6 +170,7 @@ def check_events(rows, policy, root=None, size=None):
             if k == "dispatch":
                 require(
                     not paused
+                    and owner == "agent"
                     and plan == r["plan_id"]
                     and pending is None
                     and frame["frame_id"] == r["frame_id"]
@@ -188,7 +194,14 @@ def check_events(rows, policy, root=None, size=None):
         elif k == "cleanup":
             require(r["button"] in held and r["source"] == "system", "cleanup pairing")
             held.remove(r["button"])
-        elif k in ("video_gap", "audio_gap", "capture_error", "record_error"):
+        elif k in (
+            "video_gap",
+            "audio_gap",
+            "capture_error",
+            "record_error",
+            "adapter_fault",
+            "audit_failure",
+        ):
             raise ValueError("recording gap")
         elif k == "closed":
             closed = True
@@ -212,6 +225,7 @@ def read_episode(root):
     }
     require(
         meta["task"] in policies
+        and meta.get("mode", "fixture") in ("gui_only", "fixture", "gui")
         and meta["source"] == "fixture"
         and meta["clock"] == "monotonic_ms",
         "unsupported environment",

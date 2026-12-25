@@ -100,6 +100,17 @@ class Evidence(IsolatedAsyncioTestCase):
             self.assertEqual(summary["episodes"], 2)
             self.assertEqual(summary["samples"], 4)
             self.assertEqual(verify_archive(z), summary)
+            self.assertEqual(summary["mode"], "fixture")
+            with self.assertRaisesRegex(ValueError, "independent GUI audit"):
+                verify_archive(z, require_gui_only=True)
+            original = (root / "manifest.json").read_bytes()
+            for false_mode in ("assisted", "gui_only", "unknown"):
+                fake = {**json.loads(original), "mode": false_mode}
+                (root / "manifest.json").write_text(json.dumps(fake), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    build([root], batch / "forged.zip")
+                self.assertFalse((batch / "forged.zip").exists())
+            (root / "manifest.json").write_bytes(original)
             with ZipFile(z) as archive:
                 data = [
                     json.loads(line)

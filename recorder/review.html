@@ -89,7 +89,7 @@ function load(){
  episode=items[$('episode').selectedIndex]
  steps=episode.steps
  $('title').textContent=episode.name
- $('subtitle').textContent=episode.platform+'　·　'+steps.length+' 条记录　·　保留 '+episode.accepted+' 个动作块'+(episode.preplan?'　·　采用 L3 预案':'')
+ $('subtitle').textContent=episode.platform+'　·　'+episode.mode+'　·　'+steps.length+' 条记录　·　保留 '+episode.accepted+' 个动作块'+(episode.preplan?'　·　采用 L3 预案':'')
  $('score').textContent=(episode.success?'任务通过':episode.passed?'按预期暂停':'验证器拒绝')+(episode.commits==null?'':'　·　提交 '+episode.commits+' 次')
  $('score').style.color=episode.success?'#067255':'#984318'
  $('score').style.background=episode.success?'#dcf4eb':'#fff0e4'

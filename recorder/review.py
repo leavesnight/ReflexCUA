@@ -6,6 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from recorder.audit import validate_audit
 from recorder.chunk_export import chunks
 from recorder.dataset import approved, discover
 from recorder.evidence import asset, read_episode, require
@@ -56,6 +57,8 @@ def describe(event):
 
 def episode(root, images):
     meta, rows, verdict = read_episode(root)
+    if meta.get("mode") == "gui_only":
+        validate_audit(root, meta, rows)
     blocks = list(chunks(rows))
     good = approved(root, meta, rows, verdict, blocks)
     task = meta["task"]
@@ -173,6 +176,7 @@ def episode(root, images):
     require(steps, "empty episode")
     return {
         "name": name,
+        "mode": "独立审计" if meta.get("mode") == "gui_only" else "联调样本",
         "steps": steps,
         "platform": meta["platform"],
         "accepted": len(good),

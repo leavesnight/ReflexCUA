@@ -24,8 +24,9 @@ uv run python -m unittest discover -s tests/contract -v
 uv run demo.py --repeat 5
 uv run demo.py --showcase
 uv run rename.py --case all
-uv run rename.py --showcase --seed 11
+uv run rename.py --showcase --seed 11 --schedule parallel
 uv run python -m benchmarks.preplan --repeat 6
+uv run python -m benchmarks.adaptive
 uv run motion.py
 uv run beacon.py --seed 42
 ```
@@ -90,7 +91,7 @@ uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/
 - 正式采集用 `uv run demo.py --repeat 5 --collect` 或 `uv run motion.py --collect`。每次创建独立的 capture 批次，失败时也保留现场。`--showcase` 自动归档。历史验收和演示素材分别用 acceptance 和 showcase 前缀保存。
 
 - 报价单每轮新建浏览器上下文，模拟点击和输入。正常 A=90、B=180，打断后 A=85、B=180。最后一个 wrong 用例故意提交旧价，只有验证器准确拒绝它，整批才通过。
-- `uv run rename.py` 默认走完整回退路径，`--case all` 还会测快捷键、直接定位、界面未确认保存、面板关不掉、回退时停止、入口缺失以及等待时取消已排队的保存。后四项通过条件是暂停且零提交。看 `verdict.json` 中的 `passed` 和 `task_success` 分别判断测试与任务结果。L3 默认用视觉规则，`--delay-ms` 只模拟额外延迟。
+- `uv run rename.py` 默认走完整回退路径，`--case all` 还会测快捷键、直接定位、界面未确认保存、面板关不掉、回退时停止、入口缺失以及等待时取消已排队的保存。后四项通过条件是暂停且零提交。看 `verdict.json` 中的 `passed` 和 `task_success` 分别判断测试与任务结果。命令行从无历史的串行模式起步，用 `--schedule parallel` 演示并行兜底。L3 默认用视觉规则，`--delay-ms` 只模拟额外延迟。
 - 查看 runs 下对应批次的 summary.json。每次运行有 manifest.json、events.jsonl、frames、screen.mp4、artifacts/quote.csv 和 verdict.json。视频只录测试页。stop_ms 是脚本打断送达至停止确认的耗时，不含语音与识别。报价单在两步之间打断。
 - 拖拽演示预测 200 ms 共 6 片，约 80 ms 后请求停止。实际片数取决于调度。stop、replay、full 分别保存中断、回放和完整执行的帧与日志。motion.jsonl 来自画布收到的指针事件，时间从首次按下算起。chunks.jsonl 的 mask 只标记派发得到适配器确认的片，清理松键单记。回放结束释放仍持有的按钮，逐点比较画布路径。
 - 手动打开 tasks/motion/index.html 可拖动并下载 JSONL。只有画布拖动期间才记录位移、滚轮和 WASD。用 `uv run python -m recorder.windows motion.jsonl --source human` 导出按时间切分的样本。手工导入时由采集人如实指定来源。画布自身时钟与执行器分开，不能直接跨时钟相减。

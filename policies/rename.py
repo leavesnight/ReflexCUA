@@ -152,6 +152,7 @@ class Rename:
             {1: self.shortcut, 2: self.legacy, 3: self.fallback},
             budget_s=10 + self.pace * 8,
             preplan_ttl_s=5 + self.pace * 4,
+            stop=self.ex.stop,
         )
         level = await router.route(
             initial,

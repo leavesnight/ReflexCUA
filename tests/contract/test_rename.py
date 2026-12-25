@@ -17,6 +17,41 @@ from rename import CASES, run
 
 
 class Planning(IsolatedAsyncioTestCase):
+    def test_verified_feedback_is_local_to_goal(self):
+        h = History(minimum=2, window=3)
+        h.bind(("focus", 1))
+        late = [
+            {"type": "route_start", "timestamp_ms": 0},
+            {"type": "fallback_needed", "low_ms": 400},
+            {"type": "candidate", "level": 3, "tile": 2, "elapsed_ms": 250},
+            {"type": "outcome", "level": 3, "result": "success"},
+            {"type": "handback", "timestamp_ms": 445},
+        ]
+        early = [
+            late[0],
+            {"type": "outcome", "level": 1, "result": "success"},
+            late[-1],
+        ]
+
+        def mode():
+            return h.schedule(verified=True, reversible=True)
+
+        for _ in range(2):
+            h.feedback(late, verified=True)
+        self.assertEqual(mode().delay_ms, 150)
+        h.feedback(early, verified=True)
+        h.feedback(early, verified=True)
+        self.assertEqual(mode().mode, "after_miss")
+        h.feedback(early, verified=True)
+        self.assertEqual(mode().reason, "low rate")
+        h.bind(("focus", 2))
+        self.assertEqual(mode().reason, "cold")
+        h.feedback(late, verified=True)
+        h.feedback(late, verified=False)
+        self.assertEqual(len(h.samples), 0)
+        with self.assertRaises(ValueError):
+            h.feedback(late + [{"type": "interrupt"}], verified=True)
+
     def test_authorization(self):
         for action in (Slice(0, "type", "终稿"), Slice(0, "hotkey", "F2")):
             validate([action], RENAME)

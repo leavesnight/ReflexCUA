@@ -19,18 +19,41 @@ class Paused(RuntimeError):
 
 
 class Router:
-    def __init__(self, trace, planners, budget_s=3, *, preplan_ttl_s=3.0):
+    def __init__(self, trace, planners, budget_s=3, *, preplan_ttl_s=3.0, stop=None):
         self.log = trace
         self.planners = planners
         self.start = 1
         self.streak = 0
         self.budget = budget_s
         self.ttl = preplan_ttl_s
+        self.stop = stop
+
+    def _current(self):
+        if self.stop is not None and self.stop.is_set():
+            raise Paused("revoked planning context")
+
+    async def _plan(self, level, scene, excluded):
+        self._current()
+        proposal = self.planners[level](scene, frozenset(excluded))
+        if self.stop is None:
+            return await proposal
+        task = asyncio.create_task(proposal)
+        cancel = asyncio.create_task(self.stop.wait())
+        try:
+            await asyncio.wait([task, cancel], return_when=asyncio.FIRST_COMPLETED)
+            self._current()
+            return task.result()
+        finally:
+            for job in (task, cancel):
+                if not job.done():
+                    job.cancel()
+            await asyncio.gather(task, cancel, return_exceptions=True)
 
     async def choose(self, level, scene, excluded):
         started = perf_counter()
+        self.log.emit("plan_start", level=level)
         try:
-            tile = await self.planners[level](scene, frozenset(excluded))
+            tile = await self._plan(level, scene, excluded)
         except (ValueError, TimeoutError, OSError) as exc:
             self.log.emit("planner_error", level=level, error=type(exc).__name__)
             tile = None
@@ -62,8 +85,15 @@ class Router:
             schedule.mode
         ]
         wake = asyncio.Event()
+        draft_ms = None
+        used = False
+        started = perf_counter()
+        self.log.emit(
+            "route_start", mode=schedule.mode, reason=schedule.reason, level=self.start
+        )
 
         async def warm():
+            nonlocal draft_ms
             if schedule.delay_ms > 0:
                 try:
                     await asyncio.wait_for(wake.wait(), schedule.delay_ms / 1000)
@@ -72,14 +102,23 @@ class Router:
             self.log.emit(
                 "preplan", level=3, mode=schedule.mode, delay_ms=schedule.delay_ms
             )
-            return await self.choose(3, scene, ())
+            t = perf_counter()
+            try:
+                return await self.choose(3, scene, ())
+            finally:
+                draft_ms = (perf_counter() - t) * 1000
 
         try:
             for level in range(self.start, 4):
+                self._current()
                 if retry_safe and level == start_at and level < 3:
                     expiry = perf_counter() + self.ttl
                     pending = asyncio.create_task(warm())
                     await asyncio.sleep(0)
+                if level == 3:
+                    needed = perf_counter()
+                    self.log.emit("fallback_needed", low_ms=(needed - started) * 1000)
+                reuse = False
                 if level == 3 and pending:
                     # A real miss takes priority over any remaining delay.
                     wake.set()
@@ -90,15 +129,23 @@ class Router:
                     elif type(tile) is int and tile in excluded:
                         tile = await self.choose(level, scene, excluded)
                     elif tile is not None:
-                        self.log.emit("reuse_preplan", level=level)
+                        reuse = True
                 else:
                     tile = await self.choose(level, scene, excluded)
+                if level == 3:
+                    self.log.emit(
+                        "fallback_ready", wait_ms=(perf_counter() - needed) * 1000
+                    )
                 if tile is None:
                     continue
                 if type(tile) is not int or not 0 <= tile < 8 or tile in excluded:
                     raise Paused("invalid candidate")
                 if await inspect() != scene:
                     raise Paused("stale observation")
+                self._current()
+                if reuse:
+                    used = True
+                    self.log.emit("reuse_preplan", level=level)
                 result = await commit(level, tile)
                 self.log.emit("outcome", level=level, tile=tile, result=result.value)
                 if result == Result.OK:
@@ -128,3 +175,7 @@ class Router:
                     self.log.emit("cancel_preplan", level=3)
                 # Consume the child's cancellation without swallowing caller cancellation.
                 await asyncio.gather(pending, return_exceptions=True)
+                if draft_ms is not None:
+                    self.log.emit(
+                        "preplan_cost", elapsed_ms=draft_ms, discarded=not used
+                    )

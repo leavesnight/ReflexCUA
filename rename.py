@@ -11,6 +11,7 @@ from playwright.async_api import async_playwright
 from core.action_chunk import Slice
 from core.episode import reset
 from core.router import Paused
+from core.timing import History, Schedule
 from policies.rename import Rename
 from recorder.batches import batch_dir
 from tasks.rename.verify import verify
@@ -52,10 +53,20 @@ async def run(
     pace=0,
     video=True,
     endpoint=None,
+    history=None,
+    capacity=True,
 ):
     if case not in CASES:
         raise ValueError("unknown scenario")
     target = "测试 01" if case in ("shortcut", "wait-stop") else "终稿"
+    schedule = (
+        speculate
+        if isinstance(speculate, Schedule)
+        else Schedule("parallel" if speculate else "serial")
+    )
+    if history is not None:
+        history.bind(("rename/focus/1", browser.version, endpoint, delay_ms, pace))
+        schedule = history.schedule(reversible=True, verified=True, capacity=capacity)
     async with reset(
         browser,
         root,
@@ -65,7 +76,9 @@ async def run(
         target=target,
         video=video,
         backend="loopback-sse" if endpoint else "pixel",
-        speculate=speculate,
+        speculate=schedule.mode != "serial",
+        schedule=schedule.mode,
+        launch_delay_ms=schedule.delay_ms,
         delay_ms=delay_ms,
         pace=pace,
     ) as (session, page, downloads):
@@ -86,7 +99,7 @@ async def run(
         await asyncio.sleep(pace)
         trace.emit("begin")
         try:
-            await agent.focus(speculate)
+            await agent.focus(schedule)
             await agent.fill(target)
             if case == "wait-stop":
                 await stop_during_wait(session)
@@ -100,7 +113,16 @@ async def run(
             await session.ex.observe()
         await asyncio.sleep(0.1 + pace)
         trace.emit("final", submissions=len(downloads), held=sorted(session.ex.held))
-    return verify(root)
+    verdict = verify(root)
+    if history is not None:
+        history.feedback(
+            [
+                json.loads(line)
+                for line in (root / "events.jsonl").read_text("utf8").splitlines()
+            ],
+            verified=verdict["task_success"] and verdict["passed"],
+        )
+    return verdict
 
 
 async def main(batch, args):
@@ -108,13 +130,19 @@ async def main(batch, args):
         browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
             results = []
+            history = History() if args.schedule == "auto" and not args.serial else None
             for case in CASES if args.case == "all" else [args.case]:
                 result = await run(
                     browser,
                     batch / case,
                     case,
                     args.seed,
-                    speculate=not args.serial,
+                    speculate=Schedule(
+                        "serial"
+                        if args.serial or history is not None
+                        else args.schedule
+                    ),
+                    history=history,
                     delay_ms=args.delay_ms,
                     pace=0.85 if args.showcase else 0,
                     endpoint=(args.local_model, args.port)
@@ -137,7 +165,13 @@ if __name__ == "__main__":
     parser.add_argument("--case", choices=(*CASES, "all"), default="recover")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--collect", action="store_true")
-    parser.add_argument("--serial", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--serial", action="store_true")
+    group.add_argument(
+        "--schedule",
+        choices=("serial", "after_miss", "parallel", "auto"),
+        default="auto",
+    )
     parser.add_argument(
         "--local-model", help="OpenAI-compatible loopback streaming model ID"
     )

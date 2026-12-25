@@ -98,6 +98,9 @@ def verify(root):
         "readback": readback,
         "reason": errors,
         "preplanned": bool(of("preplan")),
+        "schedule": meta.get("schedule", "parallel" if meta["speculate"] else "serial"),
+        "launch_delay_ms": meta.get("launch_delay_ms", 0),
+        "l3_requests": sum(r["level"] == 3 for r in of("plan_start")),
         "reused": bool(of("reuse_preplan")),
         "focus_ms": round(
             of("handback")[0]["timestamp_ms"] - of("begin")[0]["timestamp_ms"], 2

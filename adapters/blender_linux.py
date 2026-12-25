@@ -10,8 +10,9 @@ from PIL import Image
 from Xlib import XK, X
 from Xlib.ext import xtest
 
+from adapters.base import point
 from adapters.linux import private_display, shutdown
-from core.action_chunk import BLENDER, pixel
+from core.action_chunk import BLENDER
 
 SIZE = (1280, 800)
 
@@ -24,6 +25,8 @@ def owner(display, window):
 
 
 class Viewport:
+    size = SIZE
+
     def __init__(self, d, window, pid, root):
         self.d, self.win, self.pid, self.root = d, window, pid, root
         self.last = None
@@ -55,7 +58,7 @@ class Viewport:
         if op != "up":
             self.guard()
         if op == "move":
-            x, y = (pixel(p, size) for p, size in zip(value, SIZE, strict=True))
+            x, y = point(value, self.size)
             if not (140 <= x <= 880 and 150 <= y <= 590):
                 raise ValueError("outside 3D viewport")
             xtest.fake_input(self.d, X.MotionNotify, x=x, y=y)

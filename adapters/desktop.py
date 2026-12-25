@@ -3,10 +3,12 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from core.action_chunk import pixel
+from adapters.base import point
 
 
 class Desktop:
+    size = (800, 500)
+
     def __init__(self, device, root):
         self.device, self.root = device, root
 
@@ -18,7 +20,7 @@ class Desktop:
         if sys.platform == "win32" and op == "type" and value in tuple("12345678"):
             self.device.key(value)
         elif sys.platform == "linux" and op == "click":
-            self.device.click(pixel(value[0], 800), pixel(value[1], 500))
+            self.device.click(*point(value, self.size))
         else:
             raise ValueError("invalid Beacon input")
         await asyncio.sleep(0.07)

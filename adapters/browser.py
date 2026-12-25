@@ -1,10 +1,12 @@
-from core.action_chunk import pixel
+from adapters.base import point
 
 SIZE = {"width": 960, "height": 640}
 
 
 class Browser:
     """Private headless task page. The action interface exposes no DOM or script calls."""
+
+    size = (SIZE["width"], SIZE["height"])
 
     def __init__(self, page, root, *, expected_url=None):
         self.page, self.root = page, root
@@ -30,8 +32,7 @@ class Browser:
         m, k = self.page.mouse, self.page.keyboard
         match op:
             case "move" | "click":
-                x, y = value
-                await getattr(m, op)(pixel(x, SIZE["width"]), pixel(y, SIZE["height"]))
+                await getattr(m, op)(*point(value, self.size))
             case "down" | "up":
                 await getattr(m, op)(button=value)
             case "wheel":

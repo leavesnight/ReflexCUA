@@ -44,6 +44,9 @@ def chunks(rows, *, include_harness=False):
             held = set(row["held_after"])
             chunk["held_after"] = sorted(held)
             chunk["post_frame_id"] = row.get("post_frame_id")
+            chunk["cancelled_from"] = row.get(
+                "cancelled_from", chunk["mask"].index(0) if 0 in chunk["mask"] else None
+            )
             if row["stop_reason"] != "unknown" and (
                 include_harness or chunk["purpose"] != "export"
             ):

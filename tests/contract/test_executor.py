@@ -4,13 +4,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
+from adapters.base import DesktopAdapter, point
 from core.action_chunk import CANVAS, Slice, pixel, validate
 from core.executor import Executor
+from core.session import Session
 from recorder.chunk_export import export, replay
 from recorder.input_stream import Trace
 
 
 class Fake:
+    size = (960, 640)
+
     def __init__(self):
         self.sent = []
         self.ready = asyncio.Event()
@@ -65,9 +69,33 @@ class Contract(IsolatedAsyncioTestCase):
         self.trace.close()
         (chunk,) = export(self.path)
         self.assertEqual(chunk["mask"], [1, 0])
+        self.assertEqual(chunk["cancelled_from"], 1)
         self.assertEqual(replay(chunk), (Slice(0, "down", "left"),))
         rows = [json.loads(l) for l in self.path.read_text("utf8").splitlines()]
         self.assertEqual([r["seq"] for r in rows], list(range(1, len(rows) + 1)))
+
+    async def test_step_coordinates_and_receipt(self):
+        session = Session(self.ex)
+        self.assertIsInstance(self.fake, DesktopAdapter)
+        self.assertEqual(point((1000, 1000), (1280, 800)), (1279, 799))
+        request = {
+            "plan_id": 1,
+            "frame_id": 1,
+            "actions": [{"at_ms": 0, "op": "move", "value": [1000, 1000]}],
+        }
+        result = await session.step(request)
+        self.assertEqual(result["chunk_id"], 1)
+        self.assertIsNone(result["cancelled_from"])
+        self.assertEqual(result["stop_reason"], "complete")
+        rejected = await session.step(request)
+        self.assertEqual(rejected["cancelled_from"], 0)
+        self.assertIsNone(rejected["chunk_id"])
+        await session.close()
+        self.trace.close()
+        rows = [json.loads(s) for s in self.path.read_text("utf8").splitlines()]
+        dispatch = next(r for r in rows if r["type"] == "dispatch")
+        self.assertEqual(dispatch["pixel_xy"], [959, 639])
+        self.assertEqual(dispatch["value"], [1000, 1000])
 
     async def test_late(self):
         async def slow(op, value):

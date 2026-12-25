@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import math
 import os
 from collections import Counter
 from hashlib import file_digest, sha256
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from adapters.audited_linux import PROFILE, policy_hash
+from adapters.base import point as pixel_point
 from core.action_chunk import BLENDER, CANVAS, QUOTE, RENAME, Slice, pixel, validate
 from recorder.audit import check_archived_group, validate_audit
 from recorder.chunk_export import chunks
@@ -203,6 +205,9 @@ def examples(root, *, audited=False):
             {
                 "op": r["op"],
                 "value": r["value"],
+                "pixel_xy": pixel_point(r["value"], (meta["width"], meta["height"]))
+                if r["op"] in ("click", "move")
+                else None,
                 "slice": r["slice_id"],
                 "offset_ms": round(r["timestamp_ms"] - b["prediction_ms"], 4),
             }
@@ -213,6 +218,7 @@ def examples(root, *, audited=False):
             {
                 "chunk_id": b["chunk_id"],
                 "source": "agent",
+                "surface": [meta["width"], meta["height"]],
                 "input": {
                     "goal": goal,
                     "image": b["observation"],
@@ -220,7 +226,12 @@ def examples(root, *, audited=False):
                     "available_ms": frame["timestamp_ms"],
                     "prediction_ms": b["prediction_ms"],
                 },
-                "label": {"actions": labels, "mask": b["mask"]},
+                "label": {
+                    "actions": labels,
+                    "mask": b["mask"],
+                    "cancelled_from": b["cancelled_from"],
+                    "held_after": b["held_after"],
+                },
             }
         )
     if audited:
@@ -402,6 +413,31 @@ def verify_archive(path, *, audit_pin=None, require_gui_only=False):
                 [Slice(0, a["op"], a["value"]) for a in y["actions"]],
                 policies[s["task"]],
             )
+            offsets = [a["offset_ms"] for a in y["actions"]]
+            require(
+                all(
+                    type(t) in (int, float) and math.isfinite(t) and t >= 0
+                    for t in offsets
+                )
+                and offsets == sorted(offsets),
+                "invalid action timing",
+            )
+            if not old:
+                size = {"blender": [1280, 800], "beacon": [800, 500]}.get(
+                    s["task"], [960, 640]
+                )
+                boundary = y["mask"].index(0) if 0 in y["mask"] else None
+                require(
+                    s["surface"] == size and y["cancelled_from"] == boundary,
+                    "invalid surface or stop",
+                )
+                for act in y["actions"]:
+                    xy = (
+                        list(pixel_point(act["value"], size))
+                        if act["op"] in ("click", "move")
+                        else None
+                    )
+                    require(act["pixel_xy"] == xy, "archive pixel mismatch")
             seen.add((s["episode"], s["chunk_id"]))
             counts[s["task"]] += 1
             used.add(x["image"])

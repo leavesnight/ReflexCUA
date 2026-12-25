@@ -53,7 +53,10 @@ class Session:
         ):
             raise PermissionError("speech unresolved")
         start = self.ex.log.now()
-        count = await self.ex.step(request["plan_id"], request["frame_id"], actions)
+        receipt = {}
+        count = await self.ex.step(
+            request["plan_id"], request["frame_id"], actions, receipt=receipt
+        )
         stopped = self.ex.stop.is_set()
         if stopped and self.owner == "agent" and not self.closed:
             self.owner = "paused"
@@ -67,6 +70,7 @@ class Session:
         else:
             status = "ACK"
         return {
+            **receipt,
             "status": status,
             "start_ms": start,
             "end_ms": self.ex.log.now(),

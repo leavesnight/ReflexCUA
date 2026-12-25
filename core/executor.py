@@ -2,6 +2,7 @@ import asyncio
 import math
 from dataclasses import asdict
 
+from adapters.base import DesktopAdapter, point
 from core.action_chunk import QUOTE, Slice, validate
 
 
@@ -21,7 +22,13 @@ def _transition(held, action):
 
 class Executor:
     def __init__(
-        self, adapter, trace, *, policy=QUOTE, send_timeout=1.0, capture_timeout=3.0
+        self,
+        adapter: DesktopAdapter,
+        trace,
+        *,
+        policy=QUOTE,
+        send_timeout=1.0,
+        capture_timeout=3.0,
     ):
         if any(
             type(t) not in (int, float) or not math.isfinite(t) or t <= 0
@@ -155,7 +162,9 @@ class Executor:
             self.stop = asyncio.Event()
             return frame
 
-    async def step(self, plan_id, frame_id, actions, late_ms=50, *, purpose="task"):
+    async def step(
+        self, plan_id, frame_id, actions, late_ms=50, *, purpose="task", receipt=None
+    ):
         actions = tuple(
             Slice(
                 s.at_ms, s.op, tuple(s.value) if isinstance(s.value, list) else s.value
@@ -172,6 +181,13 @@ class Executor:
                 or not frame_id
             ):
                 self.log.emit("rejected", plan_id=plan_id, frame_id=frame_id)
+                if receipt is not None:
+                    receipt.update(
+                        chunk_id=None,
+                        cancelled_from=0,
+                        held_after=sorted(self.held),
+                        stop_reason="rejected",
+                    )
                 return 0
             held = self.held.copy()
             for s in actions:
@@ -215,6 +231,12 @@ class Executor:
                         break
                     release = _transition(self.held, s)
                     action_id = f"{self.chunk}.{i}"
+                    size = getattr(self.adapter, "size", None)
+                    px = (
+                        point(s.value, size)
+                        if s.op in ("click", "move") and isinstance(size, tuple)
+                        else None
+                    )
                     self.log.emit(
                         "dispatch",
                         action_id=action_id,
@@ -223,6 +245,7 @@ class Executor:
                         due_ms=due,
                         op=s.op,
                         value=s.value,
+                        pixel_xy=px,
                         **ids,
                     )
                     if s.op != "wait":
@@ -245,12 +268,25 @@ class Executor:
             finally:
                 if self.stop.is_set():
                     await self.release()
-                self.log.emit(
-                    "chunk_end",
+                detail = dict(
                     executed_count=count,
+                    cancelled_from=count if count < len(actions) else None,
                     post_frame_id=post,
                     stop_reason=reason,
                     held_after=sorted(self.held),
                     **ids,
                 )
+                self.log.emit("chunk_end", **detail)
+                if receipt is not None:
+                    receipt.update(
+                        {
+                            k: detail[k]
+                            for k in (
+                                "chunk_id",
+                                "cancelled_from",
+                                "held_after",
+                                "stop_reason",
+                            )
+                        }
+                    )
             return count

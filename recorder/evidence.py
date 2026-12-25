@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from adapters.base import point
 from core.action_chunk import BLENDER, CANVAS, QUOTE, RENAME, Slice, validate
 
 
@@ -143,6 +144,12 @@ def check_events(rows, policy, root=None, size=None):
                     and sorted(held) == r["held_after"],
                     "incomplete receipt",
                 )
+                if "cancelled_from" in r:
+                    require(
+                        r["cancelled_from"]
+                        == (count if count < len(actions) else None),
+                        "cancellation boundary",
+                    )
                 if r["stop_reason"] == "complete":
                     require(
                         count == len(actions)
@@ -179,6 +186,15 @@ def check_events(rows, policy, root=None, size=None):
                     "stale or mismatched dispatch",
                 )
                 pending = r
+                if size is not None and "pixel_xy" in r:
+                    px = (
+                        list(point(r["value"], size))
+                        if r["op"] in ("click", "move")
+                        else None
+                    )
+                    require(
+                        r["pixel_xy"] == px, "pixel coordinates do not match dispatch"
+                    )
             else:
                 require(pending is not None, "ack without dispatch")
                 op, value = pending["op"], pending["value"]

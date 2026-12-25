@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 
 from recorder.evidence import asset, check_events, load, require
-from tasks.todo.app import REF, assess, policy, scenario
+from tasks.todo.app import REF, TURN_LIMIT, assess, policy, scenario
 
 
 def verify(root):
@@ -17,6 +17,16 @@ def verify(root):
     require(
         meta["task"] == "todo"
         and meta["mode"] == "fixture"
+        and meta["source"] == "agent"
+        and meta["driver"] in ("local", "pipe", "terminal")
+        and meta.get("reviewer") in (None, "pipe", "terminal")
+        and (meta.get("reviewer") is None or meta["driver"] == "local")
+        and meta.get("decoding", "plain") in ("plain", "gbnf")
+        and meta.get("presentation", "direct") in ("direct", "form")
+        and (meta.get("presentation") != "form" or meta["driver"] == "local")
+        and (meta.get("decoding") != "gbnf" or meta["driver"] == "local")
+        and type(meta["turn_limit"]) is int
+        and meta["turn_limit"] == TURN_LIMIT
         and meta["revision"] == REF
         and (meta["width"], meta["height"]) == (960, 640),
         "unknown fixture",
@@ -40,11 +50,42 @@ def verify(root):
     )
     frames = {f["frame_id"]: f for f in of("frame")}
     decisions = of("decision_received")
+    require(
+        len({d["frame_id"] for d in decisions}) == len(decisions)
+        and all(1 <= f["plan_id"] <= len(goals) for f in frames.values()),
+        "unexpected frame or duplicate decision",
+    )
     for i, decision in enumerate(decisions, 1):
         frame = frames[decision["frame_id"]]
+        plan = frame["plan_id"]
+        previous = decisions[i - 2] if i > 1 else None
+        reviewing = decision.get("reviewer", False)
+        trigger = decision.get("trigger")
+        continued = (
+            previous is not None
+            and previous["plan_id"] == plan
+            and previous.get("reviewer", False)
+        )
+        require(
+            type(reviewing) is bool
+            and trigger in (None, "end", "repeat")
+            and (not continued or trigger is None)
+            and reviewing == (continued or trigger is not None)
+            and (not reviewing or meta.get("reviewer") is not None),
+            "invalid reviewer handoff",
+        )
+        repeated = (
+            meta.get("presentation") == "form"
+            and not continued
+            and previous is not None
+            and previous["plan_id"] == plan
+            and previous["image_sha256"] == decision["image_sha256"]
+        )
         require(
             decision["next_sequence"] == i
-            and decision["plan_id"] == frame["plan_id"]
+            and decision.get("reread", False) is repeated
+            and decision["plan_id"] == plan
+            and goals[plan - 1]["seq"] < decision["seq"] < stops[plan - 1]["seq"]
             and frame["seq"] < decision["seq"]
             and decision["image_sha256"]
             == hashlib.sha256(asset(root, frame["path"]).read_bytes()).hexdigest()
@@ -66,9 +107,21 @@ def verify(root):
     for i, record in enumerate(receipts):
         cp = checkpoints[i]
         last = frames[record["frame_id"]]
+        phase = [f for f in frames.values() if f["plan_id"] == i + 1]
         require(
             goals[i]["goal"] == turns[i]["goal"]
+            and phase
+            and phase[0]["frame_id"] == goals[i]["frame_id"]
+            and phase[0]["seq"] < goals[i]["seq"]
+            and (
+                i == 0
+                or (
+                    receipts[i - 1]["reason"] == "end"
+                    and checkpoints[i - 1]["seq"] < phase[0]["seq"]
+                )
+            )
             and goals[i]["plan_id"] == last["plan_id"] == i + 1
+            and stops[i]["old_plan_id"] == i + 1
             and goals[i]["seq"] < stops[i]["seq"] < cp["seq"]
             and last["seq"] < stops[i]["seq"]
             and all(cp[k] == v for k, v in record.items())
@@ -79,9 +132,26 @@ def verify(root):
         done = record["reason"] == "end"
         issued = [r for r in decisions if r["plan_id"] == i + 1]
         sent = [r for r in actions if r["plan_id"] == i + 1]
+        rejected = [
+            r
+            for r in of("candidate_rejected")
+            if goals[i]["seq"] < r["seq"] < stops[i]["seq"]
+        ]
+        require(
+            record["reason"]
+            in ("end", "rejected", "unconfirmed", "repeated_command", "budget")
+            and len(rejected) == int(record["reason"] == "rejected")
+            and len(issued) <= meta["turn_limit"]
+            and [d["frame_id"] for d in issued]
+            == [f["frame_id"] for f in phase[: len(issued)]]
+            and [a["frame_id"] for a in sent]
+            == [d["frame_id"] for d in issued[: len(sent)]],
+            "decision sequence mismatch",
+        )
         if done:
             require(
                 len(issued) == len(sent) + 1
+                and (meta.get("reviewer") is None or issued[-1].get("reviewer") is True)
                 and issued[-1]["frame_id"] == last["frame_id"]
                 and issued[-1]["seq"] < stops[i]["seq"],
                 "missing END",

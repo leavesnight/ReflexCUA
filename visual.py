@@ -19,24 +19,58 @@ from adapters.browser import SIZE
 from bridge import Bridge
 from core.executor import Executor
 from core.session import Session
-from inference.screens import INSTRUCTIONS, Loopback, Terminal, notice, pipe
+from inference.forms import FormReader
+from inference.screens import INSTRUCTIONS, Loopback, Terminal, envelope, notice, pipe
 from recorder.batches import batch_dir
 from recorder.input_stream import Trace
-from tasks.todo.app import REF, TodoBrowser, application, policy, receipt, scenario
+from tasks.todo.app import (
+    REF,
+    TURN_LIMIT,
+    TodoBrowser,
+    application,
+    policy,
+    receipt,
+    scenario,
+)
 from tasks.todo.verify import verify
 
 BASE = Path(__file__).resolve().parent
-LIMIT = 18
 
 
-async def decide(bridge, choose, goal, log):
+def review_trigger(view, candidate):
+    """Do not dispatch a proposed END or a third identical non-wait action."""
+    if candidate == envelope(view, "END"):
+        return "end"
+    past = view["previous_commands"]
+    if (
+        len(past) >= 2
+        and past[-2] == past[-1]
+        and not past[-1].startswith("W ")
+        and candidate == envelope(view, past[-1])
+    ):
+        return "repeat"
+    return None
+
+
+async def decide(bridge, choose, goal, log, reviewer=None):
     history = []
-    for _ in range(LIMIT):
+    reviewing = False
+    for _ in range(TURN_LIMIT):
         view = bridge.observation()
         request = notice(goal, bridge.session.ex.policy.texts, view, history)
         start = perf_counter()
+        reads = getattr(choose, "readings", 0)
         try:
-            cmd = await choose(request)
+            trigger = None
+            if not reviewing:
+                cmd = await choose(request)
+                if reviewer is not None:
+                    trigger = review_trigger(request, cmd)
+                    reviewing = trigger is not None
+            if reviewing:
+                # No GUI action or verification between proposal and review.
+                # The reviewer cannot release the plan or request supervisor access.
+                cmd = await reviewer(request)
             took = (perf_counter() - start) * 1000
             if type(cmd) is not dict or set(cmd) != {"dsl"}:
                 raise ValueError("expected one visual DSL envelope")
@@ -47,6 +81,9 @@ async def decide(bridge, choose, goal, log):
                 "decision_received",
                 **ids,
                 inference_ms=round(took, 3),
+                reread=getattr(choose, "readings", 0) > reads,
+                reviewer=reviewing,
+                trigger=trigger,
                 image_sha256=hashlib.sha256(image).hexdigest(),
             )
             result = await bridge.request(cmd)
@@ -74,7 +111,9 @@ async def decide(bridge, choose, goal, log):
     return "budget"
 
 
-async def run(browser, root, seed, choose, *, driver, model=None):
+async def run(browser, root, seed, choose, *, driver, model=None, reviewer=None):
+    if reviewer is not None and driver != "local":
+        raise ValueError("only local decisions can request review")
     turns = scenario(seed)
     (root / "frames").mkdir(parents=True)
     meta = {
@@ -87,7 +126,12 @@ async def run(browser, root, seed, choose, *, driver, model=None):
         "seed": seed,
         "driver": driver,
         "model": model,
-        "turn_limit": LIMIT,
+        "decoding": "gbnf" if getattr(choose, "grammar", False) else "plain",
+        "presentation": getattr(choose, "presentation", "direct"),
+        "reviewer": None
+        if reviewer is None
+        else ("terminal" if isinstance(reviewer, Terminal) else "pipe"),
+        "turn_limit": TURN_LIMIT,
         "instructions": INSTRUCTIONS,
         **SIZE,
     }
@@ -113,7 +157,7 @@ async def run(browser, root, seed, choose, *, driver, model=None):
                         plan_id=session.ex.plan,
                         frame_id=session.ex.frame,
                     )
-                    reason = await decide(bridge, choose, turn["goal"], log)
+                    reason = await decide(bridge, choose, turn["goal"], log, reviewer)
                     # Revoke the plan before any verifier reads the visible controls.
                     await session.interrupt("goal boundary", "script_text")
                     record = {
@@ -139,8 +183,15 @@ async def run(browser, root, seed, choose, *, driver, model=None):
 
 async def main(args, root):
     with tempfile.TemporaryDirectory(prefix="reflex-frames-") as tmp:
+        reviewer = None
+        if args.review == "terminal":
+            reviewer = Terminal(tmp)
+            print(INSTRUCTIONS, flush=True)
+        elif args.review == "pipe":
+            reviewer = pipe
         if args.driver == "local":
-            choose = Loopback(args.model, args.port)
+            cls = FormReader if args.form else Loopback
+            choose = cls(args.model, args.port, grammar=args.grammar)
         elif args.driver == "terminal":
             choose = Terminal(tmp)
             print(INSTRUCTIONS, flush=True)
@@ -158,6 +209,7 @@ async def main(args, root):
                     choose,
                     driver=args.driver,
                     model=args.model,
+                    reviewer=reviewer,
                 )
             finally:
                 await browser.close()
@@ -170,13 +222,31 @@ if __name__ == "__main__":
     )
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--model")
+    parser.add_argument(
+        "--review",
+        choices=("terminal", "pipe"),
+        help="Give a second controller the current frame before END or a third repeated input",
+    )
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--form",
+        action="store_true",
+        help="Describe past input and reread repeated screenshots with the local model",
+    )
+    parser.add_argument(
+        "--grammar", action="store_true", help="Request llama.cpp GBNF decoding"
+    )
     parser.add_argument("--collect", action="store_true")
     args = parser.parse_args()
     if (args.driver == "local") != bool(args.model):
         parser.error("--model required only for --driver local")
+    if (args.grammar or args.form or args.review) and args.driver != "local":
+        parser.error("--grammar, --form and --review require --driver local")
     with batch_dir(
-        BASE, "todo_" + args.driver, args.collect, output=sys.stderr
+        BASE,
+        "todo_review" if args.review else "todo_" + args.driver,
+        args.collect,
+        output=sys.stderr,
     ) as batch:
         verdict = asyncio.run(main(args, batch))
         print(json.dumps({"verdict": verdict}), flush=True)

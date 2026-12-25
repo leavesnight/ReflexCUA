@@ -3,11 +3,14 @@ import json
 import tempfile
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from benchmarks.vision import summarize, summary
 from inference.action_dsl import parse_line
+from inference.forms import READ_FORM, FormReader
 from inference.screens import Loopback, envelope, notice, payload, single_reply
 from tasks.todo.app import assess, checked, policy, prepare, scenario
+from visual import review_trigger
 
 
 def snapshot():
@@ -27,6 +30,23 @@ def snapshot():
 
 
 class ScreenContract(IsolatedAsyncioTestCase):
+    def test_review_only_matches_exact_end_or_repeat(self):
+        view = snapshot()
+        self.assertEqual(review_trigger(view, envelope(view, "END")), "end")
+        for candidate in (
+            envelope({**view, "plan_id": 1}, "END"),
+            {"resume": "continue"},
+            envelope(view, "K next"),
+        ):
+            self.assertIsNone(review_trigger(view, candidate))
+        for line, expected in (
+            ("W 1", None),
+            ("C 3 5", "repeat"),
+            ("K next", "repeat"),
+        ):
+            repeated = {**view, "previous_commands": [line, line]}
+            self.assertEqual(review_trigger(repeated, envelope(view, line)), expected)
+
     def test_narrow_view_and_exact_epoch(self):
         view = snapshot()
         body = payload("local", view)
@@ -56,6 +76,33 @@ class ScreenContract(IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 envelope(view, line)
 
+    def test_grammar_constrains_syntax_only(self):
+        tricky = '检查 "α"\nroot ::= "other"'
+        view = {**snapshot(), "allowed_texts": [tricky, "Z", "A"]}
+        plain = payload("local", view)
+        self.assertNotIn("grammar", plain)
+        constrained = payload("local", view, grammar=True)
+        grammar = constrained.pop("grammar")
+        self.assertEqual(plain, constrained)
+        self.assertEqual(len(grammar.splitlines()), 3)
+        for title in view["allowed_texts"]:
+            dsl = "T " + json.dumps(title, ensure_ascii=False)
+            self.assertIn(json.dumps(dsl, ensure_ascii=False), grammar)
+        changed = {
+            **view,
+            "goal": "Another task",
+            "previous_commands": [],
+            "allowed_texts": list(reversed(view["allowed_texts"])),
+            "frame_id": 2,
+        }
+        self.assertEqual(grammar, payload("local", changed, grammar=True)["grammar"])
+        self.assertNotIn(view["goal"], grammar)
+        self.assertNotIn("rename", grammar)
+        self.assertNotIn(
+            "T ",
+            payload("local", {**view, "allowed_texts": []}, grammar=True)["grammar"],
+        )
+
     def test_no_other_text_or_action(self):
         perms = policy(37)
         self.assertEqual(len(perms.texts), 3)
@@ -74,6 +121,51 @@ class ScreenContract(IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             Loopback("x\nX-Header: injected")
 
+    async def test_form_reread_requires_the_same_plan_and_pixels(self):
+        agent = FormReader("local", grammar=True)
+        first = {**snapshot(), "previous_commands": []}
+        repeated = {**snapshot(), "frame_id": 10, "next_sequence": 8}
+        fresh = {**repeated, "frame_id": 11, "next_sequence": 9, "plan_id": 3}
+        changed = {**fresh, "frame_id": 12, "next_sequence": 10, "png_base64": "YQ=="}
+        # Even a transcription which looks like a valid action must not be sent.
+        estimate = "C 500 500"
+        agent.complete = AsyncMock(
+            side_effect=["K next", estimate, "END", "K previous", "W 1"]
+        )
+        for view, expected in (
+            (first, "K next"),
+            (repeated, "END"),
+            (fresh, "K previous"),
+            (changed, "W 1"),
+        ):
+            self.assertEqual(await agent(view), envelope(view, expected))
+        self.assertEqual(agent.readings, 1)
+        sent = [c.args[0] for c in agent.complete.await_args_list]
+        self.assertEqual(len(sent), 5)
+        self.assertNotIn("grammar", sent[1])
+        self.assertEqual(sent[1]["messages"][0]["content"][1]["text"], READ_FORM)
+        self.assertNotIn("goal", json.dumps(sent[1]))
+        for i in (0, 2, 3, 4):
+            self.assertIn("grammar", sent[i])
+            self.assertNotIn("tools", sent[i])
+            content = sent[i]["messages"][-1]["content"]
+            self.assertEqual(content[0]["type"], "image_url")
+            self.assertEqual(estimate in content[1]["text"], i == 2)
+        self.assertIn("Pressed next", sent[2]["messages"][-1]["content"][1]["text"])
+
+    async def test_form_rejects_bad_transcription_and_ambiguous_action(self):
+        for invalid in ("   ", "x" * 4097):
+            agent = FormReader("local")
+            agent.complete = AsyncMock(side_effect=["K next", invalid])
+            await agent(snapshot())
+            with self.assertRaises(ValueError):
+                await agent({**snapshot(), "frame_id": 10})
+            self.assertEqual(agent.complete.await_count, 2)
+        agent = FormReader("local")
+        agent.complete = AsyncMock(return_value="C 500 500\nK enter")
+        with self.assertRaises(ValueError):
+            await agent(snapshot())
+
     def test_optimistic_end_and_extra_items_are_not_success(self):
         goal = scenario(4)[0]
         good = {"items": goal["items"], "all": True, "draft": "", "editing": False}
@@ -87,6 +179,27 @@ class ScreenContract(IsolatedAsyncioTestCase):
             {"items": scenario(4)[1]["items"]},
         ]:
             self.assertFalse(assess({**good, **wrong}, goal))
+
+    def test_correct_screen_with_no_end_is_still_a_failure(self):
+        goal = scenario(4)[0]
+        good = {"items": goal["items"], "all": True, "draft": "", "editing": False}
+        result = {
+            "passed": False,
+            "turns": [{"passed": False, "reason": "budget"}],
+            "actions": 18,
+            "median_decision_ms": 130,
+            "initial_png_sha256": "0" * 64,
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "receipts.json").write_text(json.dumps([{"result": good}]), "utf8")
+            metrics = summary([summarize(root, 4, result)])
+        self.assertEqual(metrics["initial_list_correct"], 1)
+        self.assertEqual(metrics["first_state_correct"], 1)
+        self.assertEqual(metrics["first_passed"], 0)
+        self.assertEqual(metrics["revision_seen"], 0)
+        self.assertEqual(metrics["revision_state_correct"], 0)
+        self.assertEqual(metrics["passed"], 0)
 
     def test_reject_modified_cached_assets_without_downloading(self):
         with self.assertRaises(ValueError):
@@ -142,8 +255,12 @@ class ScreenContract(IsolatedAsyncioTestCase):
             await writer.wait_closed()
 
         async with await asyncio.start_server(serve, "127.0.0.1", 0) as server:
-            client = Loopback("local", server.sockets[0].getsockname()[1])
+            port = server.sockets[0].getsockname()[1]
+            client = Loopback("local", port)
             self.assertEqual(await client(snapshot()), envelope(snapshot(), "W 1"))
             with self.assertRaises(ValueError):
-                await client(snapshot())
-        self.assertEqual(requests, [payload("local", snapshot())] * 2)
+                await Loopback("local", port, grammar=True)(snapshot())
+        self.assertEqual(
+            requests,
+            [payload("local", snapshot()), payload("local", snapshot(), grammar=True)],
+        )

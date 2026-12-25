@@ -25,6 +25,7 @@ def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
         "demonstrations",
         "todo_terminal",
         "todo_local",
+        "todo_review",
         "todo_pipe",
     ):
         raise ValueError("Unknown task")

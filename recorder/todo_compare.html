@@ -29,6 +29,9 @@ h1{font-size:clamp(20px,2vw,28px);line-height:1.3;margin:6px 0 3px;font-weight:7
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 section{min-width:0;background:white;border:1px solid #d8e1e8;border-radius:16px;overflow:hidden;box-shadow:0 3px 13px #27314706;--ink:#127561}
 section+section{--ink:#3856b3}
+section:nth-child(3){--ink:#7f4a95}
+@media(min-width:1050px){main.triple{max-width:1720px}.triple .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.triple .row{align-items:flex-start;min-height:97px;flex-direction:column}.triple .result{font-size:12px;padding:3px 9px}.triple .step{align-items:flex-start;min-height:76px;flex-direction:column;justify-content:center}}
+@media(max-width:1049px){.triple .grid{grid-template-columns:1fr;max-width:730px;margin:auto}}
 .row{padding:14px 18px;gap:8px;flex-wrap:wrap}
 h2{font-size:18px;line-height:1.3;margin:2px 0;overflow-wrap:anywhere}
 .caption{color:#607286;font-size:12px}
@@ -42,6 +45,10 @@ h2:before{content:"";display:inline-block;height:13px;width:5px;border-radius:5p
 .pin:before{content:"";position:absolute;inset:9px;background:#df5a16;border-radius:50%}
 .step{padding:13px 18px;min-height:56px;flex-wrap:wrap;gap:4px}
 .step strong{color:var(--ink);font-size:15px}
+.checked{background:#f7f9fc;color:#405471;padding:9px 18px;border-top:1px solid #e6eaf0;font-size:13px;overflow-wrap:anywhere}
+.checked.bad{background:#fff6ee;color:#904417}
+#choices{display:none}
+@media(max-width:760px){#choices{display:flex;margin:0 0 12px}#choices button{min-width:0;flex:1;font-size:12px;white-space:normal;overflow-wrap:anywhere;padding:4px}section.inactive{display:none}.checked{padding:9px 12px}}
 .track{min-width:180px;flex:1;gap:14px}
 .track output{width:68px;font-size:13px;font-weight:bold;white-space:nowrap;text-align:right}
 input{width:100%;accent-color:#225a77;min-width:40px}
@@ -54,6 +61,7 @@ footer{color:#52647b;font-size:12px;margin:12px 1px}
 <main>
 <header><div class="identity"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#13354b"/><path d="M7 18h6l3-10 5 20 3-10h5" fill="none" stroke="#7cf0cd" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg><b>ReflexCUA</b><span>屏幕决策对照</span></div><small id="context"></small></header>
 <nav><div id="goal"><h1></h1><p></p></div><div class="segment"><button id="start">01 初始要求</button><button id="change">02 改口后</button></div></nav>
+<div class="segment" id="choices" role="group" aria-label="选择对照记录"></div>
 <div class="grid" id="lanes"></div>
 <div class="tools">
 <div class="buttons"><button id="prev" aria-label="上一步">←</button><button id="play">播放</button><button id="next" aria-label="下一步">→</button></div>
@@ -67,6 +75,7 @@ footer{color:#52647b;font-size:12px;margin:12px 1px}
 <div class="row"><div><h2></h2><div class="caption"></div></div><div class="result"></div></div>
 <div class="stage"><img alt="TodoMVC 界面截图"><span class="pin" hidden></span><span class="absent" hidden>未进入本轮</span></div>
 <div class="step"><strong></strong><span class="caption"></span></div>
+<div class="checked"></div>
 </section>
 </template>
 <script type="application/json" id="data">__COMPARISON__</script>
@@ -75,13 +84,24 @@ footer{color:#52647b;font-size:12px;margin:12px 1px}
 const $=id=>document.getElementById(id);
 const d=JSON.parse($('data').textContent);
 const {lanes,turns,images}=d;
+document.querySelector('main').classList.toggle('triple',lanes.length===3);
 let phase=0,pos=0,after=false,timer=null;
 $('context').textContent='TodoMVC  /  '+d.platform+'  ·  种子 '+d.seed+'  ·  起始帧一致 '+d.initial.slice(0,8);
-const cards=lanes.map(l=>{
+const cards=lanes.map((l,index)=>{
  const item=$('lane').content.firstElementChild.cloneNode(true);
+ const tab=document.createElement('button');
+ tab.textContent=l.title;
+ tab.setAttribute('aria-pressed',String(!index));
+ item.classList.toggle('inactive',!!index);
+ tab.onclick=()=>{
+  Array.from($('choices').children).forEach(b=>b.setAttribute('aria-pressed',String(b===tab)));
+  Array.from($('lanes').children).forEach(c=>c.classList.toggle('inactive',c!==item));
+ };
+ $('choices').append(tab);
  item.querySelector('h2').textContent=l.title;
- const kind={terminal:'交互输入',pipe:'标准输入',local:'本机视觉模型'}[l.driver];
- item.querySelector('.row .caption').textContent=kind+' · 全程 '+l.actions+' 个动作';
+ const kind=l.reviewer?'本机模型 + 复核':{terminal:'交互输入',pipe:'标准输入',local:'本机视觉模型'}[l.driver];
+ const mode=(l.presentation==='form'?' · 表单模式':'')+(l.decoding==='gbnf'?' · GBNF':'');
+ item.querySelector('.row .caption').textContent=kind+mode+' · 全程 '+l.actions+' 个动作';
  $('lanes').append(item);
  return sel=>item.querySelector(sel);
 });
@@ -105,12 +125,17 @@ function draw(){
   el('img').hidden=!g;el('.absent').hidden=!!g;el('.pin').hidden=true;
   el('.result').classList.toggle('bad',!g?.passed);
   el('.result').textContent=g?((g.passed?'通过':'未通过')+' · '+g.actions+' 个动作'):'未执行';
+  el('.checked').classList.toggle('bad',!g?.passed);
+  const final=g?.result?.items.filter(r=>r[1]).map(r=>r[0]).join('、');
+  el('.checked').textContent=g?'本轮结束时勾选了'+(final?'「'+final+'」':' 0 项'):'没有本轮记录';
   if(!g){el('.step strong').textContent='—';el('.step span').textContent='';return}
   const last=g.steps.length-1,idx=Math.min(pos,last),s=g.steps[idx],view=g.steps[after?Math.min(last,idx+1):idx];
   el('img').src='data:image/png;base64,'+images[view.image];
-  el('.step strong').textContent=pos>last?'本轮已结束':desc(s);
+  const stopReason={repeated_command:'重复操作，已停止',rejected:'指令被拒绝',unconfirmed:'动作未确认',budget:'达到决策上限'};
+  el('.step strong').textContent=s.op==='stopped'?(stopReason[g.reason]||'停止执行'):pos>last?'本轮已结束':desc(s);
   const ms=s.ms==null?'':(s.ms/1000).toFixed(2)+' 秒';
-  el('.step span').textContent='帧 '+view.frame+(pos<=last&&ms?'  ·  '+ms:'');
+  const review=s.trigger==='repeat'?'重复前复核':s.trigger==='end'?'结束前复核':s.reviewer?'复核接管':s.reread?'重读控件':'';
+  el('.step span').textContent='帧 '+view.frame+(pos<=last&&review?'  ·  '+review:'')+(pos<=last&&ms?'  ·  '+ms:'');
   if(s.target&&!after){const pin=el('.pin');pin.hidden=false;pin.style.left=s.target[0]/960*100+'%';pin.style.top=s.target[1]/640*100+'%'}
  });
 }

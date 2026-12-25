@@ -6,6 +6,7 @@ from unittest import IsolatedAsyncioTestCase, skipUnless
 
 from playwright.async_api import async_playwright
 
+from benchmarks.vision import review_counts
 from inference.screens import envelope
 from recorder.todo_compare import build
 from tasks.todo.verify import verify
@@ -14,6 +15,59 @@ from visual import run
 
 @skipUnless(os.getenv("REFLEX_TODO_TEST") == "1", "pinned TodoMVC assets and Chromium")
 class Surface(IsolatedAsyncioTestCase):
+    async def test_review_preempts_repeat_and_resets_at_new_goal(self):
+        primary, reviews = [], []
+
+        async def local(view):
+            primary.append(view["next_sequence"])
+            return envelope(view, "K next" if view["plan_id"] == 1 else "END")
+
+        async def check(view):
+            reviews.append(view)
+            return envelope(view, "K previous" if len(reviews) == 1 else "END")
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                executable_path=os.getenv("REFLEX_CHROME")
+            )
+            try:
+                result = await run(
+                    browser,
+                    root,
+                    8,
+                    local,
+                    driver="local",
+                    model="test",
+                    reviewer=check,
+                )
+            finally:
+                await browser.close()
+        self.assertFalse(result["passed"])
+        self.assertEqual(primary, [1, 2, 3, 5])
+        self.assertEqual([s["next_sequence"] for s in reviews], [3, 4, 5])
+        self.assertEqual(reviews[-1]["previous_commands"], [])
+        self.assertTrue(
+            all("result" not in view and "passed" not in view for view in reviews)
+        )
+        self.assertEqual(
+            review_counts(root),
+            {
+                "local_actions": 2,
+                "reviewer_actions": 1,
+                "reviewer_decisions": 3,
+                "end_reviews": 1,
+                "repeat_reviews": 1,
+            },
+        )
+        events = root / "events.jsonl"
+        rows = [json.loads(line) for line in events.read_text("utf8").splitlines()]
+        first = next(e for e in rows if e.get("reviewer"))
+        first["trigger"] = None
+        events.write_text("".join(json.dumps(e) + "\n" for e in rows), "utf8")
+        with self.assertRaisesRegex(ValueError, "invalid reviewer handoff"):
+            verify(root)
+
     async def test_offline_viewer_checks_pair_and_escapes_labels(self):
         async def stop(view):
             return envelope(view, "END")
@@ -54,11 +108,26 @@ class Surface(IsolatedAsyncioTestCase):
                     )
                 )
                 self.assertEqual(issues, [])
+                triple = tmp / "triple.html"
+                build(left, right, triple, ["first", "second", "third"], third=left)
+                await page.goto(triple.as_uri())
+                self.assertEqual(
+                    await page.locator("section h2").all_text_contents(),
+                    ["first", "second", "third"],
+                )
+                self.assertTrue(
+                    await page.evaluate(
+                        "document.documentElement.scrollWidth<=innerWidth"
+                    )
+                )
+                self.assertEqual(issues, [])
                 m = right / "manifest.json"
                 meta = json.loads(m.read_text("utf8"))
                 m.write_text(json.dumps({**meta, "seed": 8}), "utf8")
                 with self.assertRaisesRegex(ValueError, "different evaluation"):
                     build(left, right, tmp / "invalid.html")
+                with self.assertRaisesRegex(ValueError, "different evaluation"):
+                    build(left, left, tmp / "invalid-third.html", third=right)
             finally:
                 await browser.close()
 
@@ -85,6 +154,17 @@ class Surface(IsolatedAsyncioTestCase):
                 )
                 self.assertNotIn(seen[1]["goal"], json.dumps(seen[0]))
                 self.assertEqual(verify(root), outcome)
+                events = root / "events.jsonl"
+                original = events.read_text("utf8")
+                changed = [json.loads(s) for s in original.splitlines()]
+                goal = next(r for r in changed if r["type"] == "goal")
+                goal["frame_id"] += 1
+                events.write_text(
+                    "".join(json.dumps(r) + "\n" for r in changed), "utf8"
+                )
+                with self.assertRaisesRegex(ValueError, "checkpoint mismatch"):
+                    verify(root)
+                events.write_text(original, "utf8")
                 data = json.loads((root / "receipts.json").read_text("utf8"))
                 data[0]["result"]["draft"] = "tampered"
                 (root / "receipts.json").write_text(json.dumps(data), "utf8")

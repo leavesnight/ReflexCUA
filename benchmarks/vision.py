@@ -10,9 +10,10 @@ from statistics import median
 
 from playwright.async_api import async_playwright
 
-from inference.screens import Loopback
+from inference.forms import FormReader
+from inference.screens import INSTRUCTIONS, Loopback, Terminal, pipe
 from recorder.evidence import load
-from tasks.todo.app import scenario
+from tasks.todo.app import assess, scenario
 from visual import run
 
 
@@ -25,8 +26,11 @@ def summarize(root, seed, outcome):
         "seed": seed,
         "passed": outcome["passed"],
         "initial_list_correct": [r[0] for r in records[0]["result"]["items"]] == order,
+        "first_state_correct": assess(records[0]["result"], expected[0]),
         "first_passed": trials[0]["passed"],
         "revision_seen": len(trials) == 2,
+        "revision_state_correct": len(records) == 2
+        and assess(records[1]["result"], expected[1]),
         "revision_passed": len(trials) == 2 and trials[1]["passed"],
         "actions": outcome["actions"],
         "median_decision_ms": outcome["median_decision_ms"],
@@ -53,8 +57,10 @@ def summary(results):
             k: sum(r[k] for r in results)
             for k in (
                 "initial_list_correct",
+                "first_state_correct",
                 "first_passed",
                 "revision_seen",
+                "revision_state_correct",
                 "revision_passed",
                 "passed",
             )
@@ -68,35 +74,126 @@ def summary(results):
     }
 
 
-async def measure(model, port, start, count):
+def review_counts(root):
+    events = [
+        json.loads(s) for s in (root / "events.jsonl").read_text("utf8").splitlines()
+    ]
+    decisions = {
+        e["frame_id"]
+        for e in events
+        if e["type"] == "decision_received" and e.get("reviewer")
+    }
+    actions = [e for e in events if e["type"] == "dispatch"]
+    reviewed = sum(e["frame_id"] in decisions for e in actions)
+    return {
+        "reviewer_decisions": len(decisions),
+        "reviewer_actions": reviewed,
+        "local_actions": len(actions) - reviewed,
+        "end_reviews": sum(e.get("trigger") == "end" for e in events),
+        "repeat_reviews": sum(e.get("trigger") == "repeat" for e in events),
+    }
+
+
+async def measure(model, port, start, count, *, grammar=False, form=False, review=None):
     if not 1 <= count <= 100 or not 0 <= start <= 2**31 - count:
         raise ValueError("invalid seed range or count")
-    controller = Loopback(model, port)
+    cls = FormReader if form else Loopback
+    if review not in (None, "terminal", "pipe"):
+        raise ValueError("unknown reviewer")
+    if review == "terminal":
+        print(INSTRUCTIONS, flush=True)
     results = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
             for seed in range(start, start + count):
+                controller = cls(model, port, grammar=grammar)
                 with tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
+                    reviewer = None
+                    if review == "terminal":
+                        reviewer = Terminal(root)
+                    elif review == "pipe":
+                        reviewer = pipe
                     result = await run(
-                        browser, root, seed, controller, driver="local", model=model
+                        browser,
+                        root,
+                        seed,
+                        controller,
+                        driver="local",
+                        model=model,
+                        reviewer=reviewer,
                     )
-                    results.append(summarize(root, seed, result))
+                    results.append(
+                        {
+                            **summarize(root, seed, result),
+                            "rereads": getattr(controller, "readings", 0),
+                            **review_counts(root),
+                        }
+                    )
         finally:
             await browser.close()
-    return {"model": model, **summary(results)}
+    return {
+        "model": model,
+        "decoding": "gbnf" if grammar else "plain",
+        "presentation": "form" if form else "direct",
+        "reviewer": review,
+        **{
+            key: sum(r[key] for r in results)
+            for key in (
+                "local_actions",
+                "reviewer_actions",
+                "reviewer_decisions",
+                "end_reviews",
+                "repeat_reviews",
+            )
+        },
+        "rereads": sum(r["rereads"] for r in results),
+        **summary(results),
+    }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True)
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--form", action="store_true", help="Use the optional form reader"
+    )
+    parser.add_argument(
+        "--grammar", action="store_true", help="Request llama.cpp GBNF decoding"
+    )
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--count", type=int, default=8)
-    args = parser.parse_args()
-    print(
-        json.dumps(
-            asyncio.run(measure(args.model, args.port, args.seed, args.count)), indent=2
-        )
+    parser.add_argument("--review", choices=("terminal", "pipe"))
+    parser.add_argument(
+        "--report", type=Path, help="Write a new JSON report instead of printing it"
     )
+    args = parser.parse_args()
+    if args.review and args.report is None:
+        parser.error(
+            "use --report with --review to keep the controller channel separate"
+        )
+    if args.report is not None and (
+        args.report.exists() or not args.report.parent.is_dir()
+    ):
+        parser.error("choose a new file in an existing directory")
+    data = json.dumps(
+        asyncio.run(
+            measure(
+                args.model,
+                args.port,
+                args.seed,
+                args.count,
+                grammar=args.grammar,
+                form=args.form,
+                review=args.review,
+            )
+        ),
+        indent=2,
+    )
+    if args.report is None:
+        print(data)
+    else:
+        with args.report.open("x", encoding="utf8") as f:
+            f.write(data + "\n")

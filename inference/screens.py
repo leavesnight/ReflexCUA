@@ -94,13 +94,28 @@ async def pipe(snapshot):
     )
 
 
-def payload(model, snapshot):
+def command_grammar(allowed):
+    """llama.cpp GBNF for this input alphabet. No state, goal or locations."""
+    options = ['"C " coord " " coord', '"K " key', '"W " coord', '"END"']
+    for text in sorted(set(allowed)):
+        # Encode the text once as DSL, then quote the whole GBNF literal.
+        literal = "T " + json.dumps(text, ensure_ascii=False)
+        options.append(json.dumps(literal, ensure_ascii=False))
+    return (
+        "root ::= " + " | ".join(options) + "\n"
+        'coord ::= "1000" | [0-9] [0-9]? [0-9]?\n'
+        'key ::= "enter" | "next" | "previous" | "select_all" | "dismiss"\n'
+    )
+
+
+def payload(model, snapshot, *, grammar=False):
     meta = {k: v for k, v in snapshot.items() if k != "png_base64"}
     return {
         "model": model,
         "temperature": 0,
         "max_tokens": 64,
         "stream": False,
+        **({"grammar": command_grammar(snapshot["allowed_texts"])} if grammar else {}),
         "messages": [
             {"role": "system", "content": INSTRUCTIONS},
             {
@@ -144,7 +159,7 @@ def single_reply(raw):
 
 
 class Loopback:
-    def __init__(self, model, port=8080):
+    def __init__(self, model, port=8080, *, grammar=False):
         if (
             not isinstance(model, str)
             or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,120}", model)
@@ -153,9 +168,14 @@ class Loopback:
         ):
             raise ValueError("invalid loopback model or port")
         self.model = model
+        self.grammar = grammar
         self.url = f"http://127.0.0.1:{port}/v1/chat/completions"
 
     async def __call__(self, snapshot):
+        body = payload(self.model, snapshot, grammar=self.grammar)
+        return envelope(snapshot, await self.complete(body))
+
+    async def complete(self, body):
         async with (
             asyncio.timeout(120),
             httpx.AsyncClient(
@@ -166,7 +186,7 @@ class Loopback:
             client.stream(
                 "POST",
                 self.url,
-                json=payload(self.model, snapshot),
+                json=body,
                 headers={"accept-encoding": "identity"},
             ) as reply,
         ):
@@ -182,4 +202,4 @@ class Loopback:
                 if len(buf) + len(part) > 65536:
                     raise ValueError("completion too large")
                 buf.extend(part)
-        return envelope(snapshot, single_reply(buf))
+        return single_reply(buf)

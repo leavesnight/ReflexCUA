@@ -1,4 +1,4 @@
-"""Build a local comparison from two verified TodoMVC event logs."""
+"""Build a local comparison from two or three verified TodoMVC event logs."""
 
 import argparse
 import base64
@@ -42,6 +42,9 @@ def lane(root, images, title):
                 "frame": index,
                 "image": digest,
                 "ms": needles.get(index, {}).get("inference_ms"),
+                "reread": needles.get(index, {}).get("reread", False),
+                "reviewer": needles.get(index, {}).get("reviewer", False),
+                "trigger": needles.get(index, {}).get("trigger"),
             }
             if action:
                 step.update(
@@ -57,6 +60,9 @@ def lane(root, images, title):
         "title": title,
         "model": meta["model"],
         "driver": meta["driver"],
+        "decoding": meta.get("decoding", "plain"),
+        "presentation": meta.get("presentation", "direct"),
+        "reviewer": meta.get("reviewer"),
         "groups": groups,
         "actions": outcome["actions"],
         "passed": outcome["passed"],
@@ -64,11 +70,14 @@ def lane(root, images, title):
     }
 
 
-def build(left, right, output, labels=None):
-    a, b = [load(path, "manifest.json") for path in (left, right)]
+def build(left, right, output, labels=None, *, third=None):
+    roots = [left, right] if third is None else [left, right, third]
+    manifests = [load(path, "manifest.json") for path in roots]
+    a = manifests[0]
     require(
         all(
             a[k] == b[k]
+            for b in manifests[1:]
             for k in (
                 "seed",
                 "revision",
@@ -83,13 +92,13 @@ def build(left, right, output, labels=None):
         "different evaluation conditions",
     )
     images = {}
-    names = labels or [s["model"] or s["driver"] for s in (a, b)]
+    names = labels or [s["model"] or s["driver"] for s in manifests]
+    require(len(names) == len(roots), "supply a label for each run")
     lanes = [
-        lane(root, images, title)
-        for root, title in zip([left, right], names, strict=True)
+        lane(root, images, title) for root, title in zip(roots, names, strict=True)
     ]
     starts = [l["groups"][0]["steps"][0]["image"] for l in lanes]
-    require(starts[0] == starts[1], "different initial PNGs")
+    require(len(set(starts)) == 1, "different initial PNGs")
     spec = {
         "lanes": lanes,
         "images": images,
@@ -113,7 +122,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("left", type=Path)
     p.add_argument("right", type=Path)
+    p.add_argument("third", type=Path, nargs="?")
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--labels", nargs=2)
+    p.add_argument("--labels", nargs="+")
     args = p.parse_args()
-    build(args.left, args.right, args.output, args.labels)
+    build(args.left, args.right, args.output, args.labels, third=args.third)

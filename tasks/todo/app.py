@@ -12,6 +12,7 @@ from adapters.browser import SIZE, Browser
 from core.action_chunk import ActionPolicy
 
 REF = "7c64d8f4cdbd1f42e96b7cdbdc23821c6f2667d6"
+TURN_LIMIT = 18
 UPSTREAM = f"https://raw.githubusercontent.com/tastejs/todomvc/{REF}/examples/javascript-es5/dist"
 CACHE = Path(__file__).resolve().parents[2] / ".local-tools" / "todomvc-es5"
 DIGESTS = {

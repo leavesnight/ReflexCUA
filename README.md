@@ -47,6 +47,8 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 
 在已有 VirtualBox 来宾内放好同版项目、依赖和 Xvfb。宿主执行 `uv run python vmcheck.py VM名称 --folder ReflexCUA --port 2222`，按需替换名称和目录。脚本只检查运行状态、本机 SSH 转发规则和来宾虚拟化标识，再运行固定测试集。SSH 需预先认证，目录参数为来宾用户主目录的一级子目录。脚本不启动虚拟机，不改快照和转发配置。
 
+跨机采集可单独运行 `uv run vmcheck.py VM名称 --folder ReflexCUA --clock mapping.json --seconds 30`，测量期间在来宾运行任务。用 `uv run python -m benchmarks.align 来宾单轮目录 mapping.json` 导出每条事件的原始时间和宿主单调时钟纳秒值。只在同一次开机及对应测量区间内使用。默认估计误差超过 5 ms 或不在覆盖区间时，aligned 为 false，host_ns 为空。详细口径见实现指南。
+
 ### Blender 真实应用示例
 
 在有 Xvfb、xauth 和软件 OpenGL 的 Linux 来宾运行。当前实测版本为 [Blender 3.6.23 官方 Linux x64](https://download.blender.org/release/Blender3.6/)。参数传已解压的可信可执行文件路径。启动临时主目录和出厂场景，禁用脚本自动运行，不打开个人工程。

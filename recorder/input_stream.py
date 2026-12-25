@@ -12,6 +12,10 @@ class Trace:
         self.seq = 0
         self.q = Queue(maxsize=capacity)
         self.root = root
+        with (root / "clock.json").open("x", encoding="utf8") as f:
+            json.dump(
+                {"version": 1, "clock": "perf_counter_ns", "origin_ns": self.start}, f
+            )
         self.closed = False
         self.stream = (root / "events.jsonl").open("x", encoding="utf8", buffering=1)
         self.error = None

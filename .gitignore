@@ -8,3 +8,5 @@ __pycache__/
 *.log
 /review.html
 /*.zip
+/mapping.json
+/orbit.mp4

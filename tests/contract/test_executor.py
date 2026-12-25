@@ -1,10 +1,11 @@
 import asyncio
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
-from adapters.base import DesktopAdapter, point
+from adapters.base import DesktopAdapter, ImmediateInput, point
 from core.action_chunk import CANVAS, Slice, pixel, validate
 from core.executor import Executor
 from core.session import Session
@@ -37,6 +38,31 @@ class Contract(IsolatedAsyncioTestCase):
         self.fake = Fake()
         self.ex = Executor(self.fake, self.trace)
         await self.ex.observe()
+
+    async def test_immediate_input_stops_before_next_slice_on_overrun(self):
+        class Burst(ImmediateInput, Fake):
+            def send_now(self, op, value):
+                self.sent.append((op, value))
+                if op == "down":
+                    time.sleep(0.012)
+
+        self.ex.adapter = Burst()
+        self.ex.send_timeout = 0.005
+        with self.assertRaises(TimeoutError):
+            await self.ex.step(
+                1,
+                1,
+                [
+                    Slice(0, "down", "left"),
+                    Slice(0, "move", (300, 400)),
+                    Slice(0, "up", "left"),
+                ],
+            )
+        self.assertEqual(self.ex.adapter.sent, [("down", "left"), ("up", "left")])
+        self.assertEqual(self.ex.faulted, "send")
+        self.assertFalse(self.ex.held)
+        with self.assertRaises(RuntimeError):
+            await self.ex.resume()
 
     def test_invalid(self):
         for action in [

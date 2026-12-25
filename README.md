@@ -11,6 +11,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
 | blender | 在 Ubuntu 独立显示器转动视角，中途停下，恢复后缩放并撤销 | 选中轮廓、缩放字段、平台中键状态和旧动作派发数 |
 | blender_color | 在点击红色之前或之后收到“改成蓝色” | 色盘、立方体表面、材质色块、旧计划和实际点击次数 |
+| blender_stretch | Windows 独立桌面沿 X 轴拉长立方体，停止第二次拉伸 | 顶视、正视、右视轮廓和取消记录 |
 | voice | 离线中文识别，报价页等待定稿 | 部分转写期间拦住导出，零提交，默认不保存音频和原文 |
 | bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
 
@@ -53,6 +54,14 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 跨机采集可单独运行 `uv run vmcheck.py VM名称 --folder ReflexCUA --clock mapping.json --seconds 30`，测量期间在来宾运行任务。用 `uv run python -m benchmarks.align 来宾单轮目录 mapping.json` 导出每条事件的原始时间和宿主单调时钟纳秒值。只在同一次开机及对应测量区间内使用。默认估计误差超过 5 ms 或不在覆盖区间时，aligned 为 false，host_ns 为空。详细口径见实现指南。
 
 ### Blender 真实应用示例
+
+Windows 11 已测 Blender 5.2.0、出厂布局、150% 显示缩放，在 PowerShell 中运行。只操作新建的非交互桌面，几何与控件检测不匹配就会停止。关闭后不保留临时场景。
+
+```powershell
+$env:REFLEX_BLENDER = 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'
+uv run blender_stretch.py --blender "$env:REFLEX_BLENDER" --showcase
+uv run python -m recorder.stretch_video runs/windows/blender_stretch/latest --font C:/Windows/Fonts/msyh.ttc --output stretch.mp4
+```
 
 在有 Xvfb、xauth 和软件 OpenGL 的 Linux 来宾运行。当前实测版本为 [Blender 3.6.23 官方 Linux x64](https://download.blender.org/release/Blender3.6/)。参数传已解压的可信可执行文件路径。启动临时主目录和出厂场景，禁用脚本自动运行，不打开个人工程。
 

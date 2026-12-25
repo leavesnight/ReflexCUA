@@ -2,7 +2,7 @@ import asyncio
 import math
 from dataclasses import asdict
 
-from adapters.base import DesktopAdapter, point
+from adapters.base import DesktopAdapter, ImmediateInput, point
 from core.action_chunk import QUOTE, Slice, validate
 
 
@@ -54,6 +54,15 @@ class Executor:
     async def _io(self, kind, method, *args):
         timeout = self.capture_timeout if kind == "capture" else self.send_timeout
         try:
+            if kind in ("send", "release") and isinstance(self.adapter, ImmediateInput):
+                # An asyncio timer cannot pre-empt a synchronous platform call.
+                # Check elapsed time before dispatching another slice instead.
+                clock = asyncio.get_running_loop().time
+                deadline = clock() + timeout
+                self.adapter.send_now(*args)
+                if clock() > deadline:
+                    raise TimeoutError("synchronous input deadline exceeded")
+                return
             async with asyncio.timeout(timeout):
                 return await method(*args)
         except BaseException as exc:

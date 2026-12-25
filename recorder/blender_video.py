@@ -45,6 +45,68 @@ def output_movie(output):
         writer.close()
 
 
+def render_segment(
+    root, frames, clicks, writer, face, *, scene, platform, steps, decorate, warning
+):
+    start = steps[0][0]
+    require([e["index"] for e in frames] == list(range(len(frames))), "frame order")
+    count = 0
+    with closing(
+        imageio_ffmpeg.read_frames(str(root / "screen.mp4"), pix_fmt="rgb24")
+    ) as source:
+        require(next(source)["size"] == (1280, 800), "wrong video size")
+        for i, (frame, event) in enumerate(zip(source, frames, strict=True)):
+            t = event["capture_ms"]
+            if t < start:
+                continue
+            page = Image.new("RGB", (1664, 936), BG)
+            page.paste(Image.frombytes("RGB", (1280, 800), frame), (20, 82))
+            draw = ImageDraw.Draw(page)
+
+            def text(x, y, label, size=22, color=INK, anchor="lm", d=draw):
+                d.text((x, y), label, font=face(size), fill=color, anchor=anchor)
+
+            text(24, 40, "ReflexCUA", 34, ACCENT)
+            text(232, 41, "Blender    /    " + scene, 29)
+            text(1640, 42, platform, 23, DIM, "rm")
+            draw.rounded_rectangle((1320, 82, 1644, 882), 16, PANEL)
+            current = max(j for j, step in enumerate(steps) if step[0] <= t)
+            for j, (_, title, detail) in enumerate(steps):
+                y = 124 + 94 * j
+                color = AMBER if j == warning else ACCENT
+                if current == j:
+                    draw.rounded_rectangle((1332, y - 24, 1632, y + 57), 10, "#223c56")
+                text(1347, y, f"{j + 1:02}", 20, color if j <= current else DIM)
+                text(1390, y, title, 23, INK if j <= current else DIM)
+                text(1390, y + 34, detail, 17, color if current == j else DIM)
+            for r in clicks:
+                dt = t - r["timestamp_ms"]
+                if 0 <= dt < 575:
+                    x, y = r["pixel_xy"]
+                    radius = 12 + int(dt * 0.035)
+                    draw.ellipse(
+                        (
+                            x + 20 - radius,
+                            y + 82 - radius,
+                            x + 20 + radius,
+                            y + 82 + radius,
+                        ),
+                        outline="white",
+                        width=3,
+                    )
+            decorate(draw, text, t, current)
+            text(1640, 909, f"{(t - start) / 1000:05.2f} s", 20, INK, "rm")
+            end = frames[i + 1]["capture_ms"] if i + 1 < len(frames) else t + 1600
+            buf = page.tobytes()
+            for _ in range(round((end - start) * 24 / 1000) - count):
+                writer.send(buf)
+                count += 1
+    require(
+        count and frames[-1]["capture_ms"] >= steps[-1][0],
+        "end of recording missing, use --showcase",
+    )
+
+
 def render(root, output, font):
     meta, events, verdict = read_episode(root)
     require(

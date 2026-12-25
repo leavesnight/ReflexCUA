@@ -14,6 +14,7 @@ from recorder.evidence import asset, read_episode, require
 NAMES = {
     "blender": "Blender",
     "blender_color": "Blender 材质",
+    "blender_stretch": "Blender 造型",
     "rename": "稿件改名",
     "quote": "报价单",
     "motion": "连续拖拽",
@@ -23,6 +24,7 @@ CASES = {
     "voice": "语音制动测试",
     "orbit": "转动与恢复视角",
     "before": "点红色前改口",
+    "stretch": "拉长后停止并检查三视图",
     "after": "点红色后改口",
     "recover": "回退后接管",
     "shortcut": "快捷键生效",
@@ -90,6 +92,15 @@ def episode(root, images):
         k = r["type"]
         if k == "frame":
             last_frame = r["frame_id"]
+        elif k == "projection" and current:
+            current["after"] = include(r["frame_id"])
+            view = {
+                "initial": "拉伸前",
+                "stretched": "俯视图",
+                "front": "正视图",
+                "side": "右视图",
+            }[r["name"]]
+            current["note"] = f"{view} · {r['box'][2]} × {r['box'][3]} px"
         elif k == "material_check" and current:
             if r["name"] != "resumed":
                 current["after"] = include(r["frame_id"])
@@ -139,7 +150,10 @@ def episode(root, images):
                 else f"连续动作 · 已执行 {sum(b['mask'])}/{len(b['mask'])} 片"
             )
             if not events:
-                title = "取消红色点击" if task == "blender_color" else "取消等待"
+                title = {
+                    "blender_color": "取消红色点击",
+                    "blender_stretch": "取消第二次拉伸",
+                }.get(task, "取消等待")
             keep = r["chunk_id"] in good
             p = b["purpose"]
             status = "keep" if keep else "omit"

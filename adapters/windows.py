@@ -16,6 +16,26 @@ import win32ui
 from PIL import Image
 
 
+def capture_client(hwnd, size):
+    hdc = gui.GetDC(hwnd)
+    src = win32ui.CreateDCFromHandle(hdc)
+    dc = src.CreateCompatibleDC()
+    bmp = win32ui.CreateBitmap()
+    bmp.CreateCompatibleBitmap(src, *size)
+    previous = dc.SelectObject(bmp)
+    try:
+        if not ctypes.windll.user32.PrintWindow(
+            ctypes.c_void_p(int(hwnd)), ctypes.c_void_p(dc.GetSafeHdc()), 3
+        ):
+            raise RuntimeError("PrintWindow failed")
+        return Image.frombytes("RGB", size, bmp.GetBitmapBits(True), "raw", "BGRX")
+    finally:
+        dc.SelectObject(previous)
+        gui.DeleteObject(bmp.GetHandle())
+        dc.DeleteDC()
+        gui.ReleaseDC(hwnd, hdc)
+
+
 class Windows:
     def __init__(self, pid, hwnd):
         self.pid, self.hwnd = pid, hwnd
@@ -30,25 +50,7 @@ class Windows:
 
     def image(self):
         self.guard()
-        hdc = gui.GetDC(self.hwnd)
-        src = win32ui.CreateDCFromHandle(hdc)
-        dc = src.CreateCompatibleDC()
-        bmp = win32ui.CreateBitmap()
-        bmp.CreateCompatibleBitmap(src, 800, 500)
-        previous = dc.SelectObject(bmp)
-        try:
-            if not ctypes.windll.user32.PrintWindow(
-                ctypes.c_void_p(self.hwnd), ctypes.c_void_p(dc.GetSafeHdc()), 3
-            ):
-                raise RuntimeError("PrintWindow failed")
-            return Image.frombytes(
-                "RGB", (800, 500), bmp.GetBitmapBits(True), "raw", "BGRX"
-            )
-        finally:
-            dc.SelectObject(previous)
-            gui.DeleteObject(bmp.GetHandle())
-            dc.DeleteDC()
-            gui.ReleaseDC(self.hwnd, hdc)
+        return capture_client(self.hwnd, (800, 500))
 
     def key(self, value):
         self.guard()
@@ -59,7 +61,7 @@ class Windows:
 
 
 @asynccontextmanager
-async def launch(argv):
+async def private_process(argv, *, title=False, env=None, cwd=None, flags=0):
     name = "Reflex" + uuid4().hex
     desk = win32service.CreateDesktop(name, 0, 0x1FF, None)
     start = proc.STARTUPINFO()
@@ -68,16 +70,29 @@ async def launch(argv):
     try:
         handle, thread, pid, _ = proc.CreateProcess(
             None,
-            subprocess.list2cmdline([*argv, name]),
+            subprocess.list2cmdline([*argv, name] if title else argv),
             None,
             None,
             False,
-            wc.CREATE_NO_WINDOW,
-            None,
-            None,
+            wc.CREATE_NO_WINDOW | flags,
+            env,
+            cwd,
             start,
         )
         thread.Close()
+        yield desk, handle, pid, name
+    finally:
+        if handle is not None:
+            if win32event.WaitForSingleObject(handle, 0) != 0:
+                win32api.TerminateProcess(handle, 0)
+                win32event.WaitForSingleObject(handle, 2000)
+            handle.Close()
+        desk.CloseDesktop()
+
+
+@asynccontextmanager
+async def launch(argv):
+    async with private_process(argv, title=True) as (desk, handle, pid, name):
         for _ in range(120):
             await asyncio.sleep(0.05)
             if win32event.WaitForSingleObject(handle, 0) == 0:
@@ -106,10 +121,3 @@ async def launch(argv):
                         yield Windows(pid, child)
                         return
         raise TimeoutError("private canvas not ready")
-    finally:
-        if handle is not None:
-            if win32event.WaitForSingleObject(handle, 0) != 0:
-                win32api.TerminateProcess(handle, 0)
-                win32event.WaitForSingleObject(handle, 2000)
-            handle.Close()
-        desk.CloseDesktop()

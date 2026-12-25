@@ -121,6 +121,12 @@ def approved(root, meta, rows, verdict, blocks):
                 )
             if hit[2]:
                 good[b["chunk_id"]] = "选择带白色十字的目标"
+    elif task == "blender_stretch":
+        from tasks.blender.stretch import measure
+
+        require(measure(root, rows)["passed"], "stretch evidence")
+        # Platform messages here form a single burst, not a measured demonstration.
+        return {}
     elif task == "blender_color":
         from tasks.blender.material import measure
 

@@ -63,15 +63,25 @@ class Feed:
 
     @asynccontextmanager
     async def record(self, path):
+        # Prime the encoder with one real frame before admitting work. Startup
+        # can exceed the entire queue budget on a cold desktop. Once the task
+        # is live we still report every overflow and reject incomplete runs.
+        started = self.log.now()
+        self.refresh()
+        self.queue.put_nowait(self.latest)
         async with asyncio.TaskGroup() as group:
-            sample = group.create_task(self.sample())
+            sample = None
             encoder = group.create_task(self.encode(path))
             try:
                 async with asyncio.timeout(10):
                     await self.ready.wait()
+                self.log.emit("video_ready", startup_ms=self.log.now() - started)
+                sample = group.create_task(self.sample())
+                await asyncio.sleep(0)
                 yield self
             finally:
-                sample.cancel()
+                if sample is not None:
+                    sample.cancel()
                 if not encoder.done():
                     await self.queue.put(None)
         if not self.index or not path.stat().st_size:

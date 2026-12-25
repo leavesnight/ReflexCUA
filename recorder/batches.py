@@ -20,6 +20,7 @@ def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
         "rename",
         "blender",
         "blender_color",
+        "blender_stretch",
         "voice",
         "demonstrations",
     ):

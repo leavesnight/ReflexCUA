@@ -250,7 +250,7 @@ async def serve(root, agent_only=False):
         trace = Trace(root)
         try:
             await page.goto(url)
-            ex = Executor(Browser(page, root, expected_url=url), trace)
+            ex = Executor(Browser(page, root, expected_url=url, trace=trace), trace)
             await ex.observe()
             bridge = Bridge(Session(ex), root, agent_only=agent_only)
 

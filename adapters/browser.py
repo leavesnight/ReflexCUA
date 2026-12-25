@@ -1,3 +1,7 @@
+import asyncio
+
+from playwright.async_api import Error as PlaywrightError
+
 from adapters.base import point
 
 SIZE = {"width": 960, "height": 640}
@@ -8,13 +12,29 @@ class Browser:
 
     size = (SIZE["width"], SIZE["height"])
 
-    def __init__(self, page, root, *, expected_url=None):
+    def __init__(self, page, root, *, expected_url=None, trace=None):
         self.page, self.root = page, root
         self.url = expected_url or page.url
+        self.trace = trace
 
     async def capture(self, path):
         self.guard()
-        await self.page.screenshot(path=self.root / path)
+        try:
+            await self.page.screenshot(path=self.root / path)
+        except PlaywrightError as exc:
+            # A new renderer can lack a composited surface on the first grab.
+            # Retry only this read before any input and within the original deadline.
+            if (
+                path != "frames/0001.png"
+                or "Page.captureScreenshot): Unable to capture screenshot"
+                not in str(exc)
+            ):
+                raise
+            if self.trace:
+                self.trace.emit("capture_retry", frame_id=1, reason="initial_surface")
+            await asyncio.sleep(0.1)
+            self.guard()
+            await self.page.screenshot(path=self.root / path)
 
     def guard(self):
         if (

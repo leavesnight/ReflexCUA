@@ -90,7 +90,9 @@ async def reset(browser, root, task_id, *, seed=0, case="normal", video=True, **
         page = await ctx.new_page()
         trace = Trace(root)
         ex = Executor(
-            Browser(page, root, expected_url=url), trace, policy=TASKS[task_id]
+            Browser(page, root, expected_url=url, trace=trace),
+            trace,
+            policy=TASKS[task_id],
         )
         session = Session(ex)
         downloads = []

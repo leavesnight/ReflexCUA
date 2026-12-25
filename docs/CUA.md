@@ -1,5 +1,17 @@
 # ReflexCUA 实现指南
 
+## 代码入口
+
+| 工作 | 入口与边界 |
+|---|---|
+| 本机验收与虚拟机联调 | `verify.py` 选择测试组，`vmcheck.py` 检查已运行的来宾与跨机时钟 |
+| 环境与执行 | `core/episode.py` 初始化任务，`core/session.py` 管控制权，`core/executor.py` 唯一派发，`adapters/` 适配窗口与桌面 |
+| 识别与规划 | `perception/` 提取截图特征，`policies/` 给候选，`inference/` 接本机模型，`core/router.py` 和 `core/timing.py` 决定升级、降级与提前量 |
+| 语音与时序 | `realtime/` 处理语音活动、ASR、回声、帧流和时钟，`recorder/audio.py` 写入已授权音轨 |
+| 任务与验收 | `tasks/` 包含本地任务和独立的结果检查，`recorder/evidence.py` 验动作时序，`recorder/audit.py` 验隔离凭据 |
+| 训练与回放 | `collect.py` 录制练习页示范，`recorder/windows.py` 切时间窗，`recorder/dataset.py` 筛选和导出，`recorder/review.py` 生成离线回放 |
+| 对照实验 | `benchmarks/` 比较预规划、打断、回声和动作分块。`tests/contract/` 覆盖平台契约、故障和反例 |
+
 ## 1. 运行边界
 
 测试程序负责启动专用窗口、截图、记录和验收。模型只能给出候选，控制器在输入前复核，再交给唯一执行器。默认没有命令行、脚本、文件访问、应用 API 或网页 DOM 操作工具。报价与拖拽的策略只发送浏览器键鼠动作，验收器在任务结束后读取导出文件。Beacon 的目标程序独立运行，策略不读随机数、代码、进程内存或回执。

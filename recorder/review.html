@@ -29,6 +29,9 @@ aside,.viewer{background:white;border-radius:14px;overflow:hidden;border:1px sol
 .viewer{padding:14px}
 nav{margin-bottom:12px}
 nav button{padding:5px 11px;font-size:14px}
+#jump{border-color:#f2c79e;color:#8b4e1b}
+#trail{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+@media(max-width:480px){nav{flex-wrap:wrap;gap:6px}nav button{padding:6px;font-size:13px}nav small{font-size:11px}header select{width:100%;min-width:0}#detail strong{font-size:14px}#steps{max-height:330px}}
 button[aria-pressed=true],#play{background:var(--accent);color:white;border-color:var(--accent)}
 figure{margin:0;border-radius:7px;position:relative;border:1px solid #d9e0ea;overflow:hidden;background:#f4f6fa}
 img{display:block;width:100%;height:auto}
@@ -46,6 +49,7 @@ aside>.row{padding:16px 18px;border-bottom:1px solid #e4e9f1}
 #steps .tag{font-size:12px;letter-spacing:.2px;color:#415c85;font-weight:bold;margin-right:8px}
 em{font-size:12px;font-style:normal;white-space:nowrap;padding:1px 8px;border-radius:5px;background:#f2ebe4;color:#855620}
 em.keep{color:var(--green);background:#d9f5ea}
+em.check{color:#315da1;background:#e5eefb}
 em.pause{color:#ac3836;background:#ffe9e9}
 #detail{margin-top:12px;flex-wrap:wrap}
 #mask{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
@@ -61,8 +65,14 @@ em.pause{color:#ac3836;background:#ffe9e9}
 <section><div><h1 id="title"></h1><p class="muted" id="subtitle"></p></div><div id="score"></div></section>
 <article>
 <div class="viewer">
-<nav><div><button id="pre">动作前</button> <button id="post">动作后</button></div><small id="clock"></small></nav>
-<figure><img alt="任务窗口截图" id="frame"><span id="marker"></span></figure>
+<nav><div><button id="pre">动作前</button> <button id="post">动作后</button> <button id="jump">定位打断</button></div><small id="clock"></small></nav>
+<figure><img alt="任务窗口截图" id="frame"><span id="marker"></span>
+<svg id="trail" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="鼠标实际派发路径">
+<polyline id="back" fill="none" stroke="#132438" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline id="line" fill="none" stroke="#4dfed9" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle id="origin" r="8" fill="white" stroke="#132438" stroke-width="3"/>
+<circle id="target" r="10" fill="#4dfed9" stroke="#132438" stroke-width="3"/>
+</svg></figure>
 <footer>
 <button id="prev" aria-label="上一步">←</button><button id="play">播放</button><button id="next" aria-label="下一步">→</button>
 <input type="range" min="0" value="0" id="slider" aria-label="步骤"><small id="index"></small>
@@ -72,7 +82,7 @@ em.pause{color:#ac3836;background:#ffe9e9}
 </div>
 <aside><div class="row"><strong>执行记录</strong><small>正向训练筛选</small></div><div id="steps"></div></aside>
 </article>
-<p id="tip">按 ← → 切换动作，空格播放。每步定时展示，时间标记取自原始日志。绿格表示有回执，灰格表示未执行。失败尝试与清理动作不作为正向标签。</p>
+<p id="tip">按 ← → 切换动作，空格播放。比对前后画面可检查是否生效。橙圈标出点击，绿线连接实际派发位置，白点为起点。绿格表示收到回执，灰格表示未执行。时间来自原始日志，播放节奏固定。</p>
 </main>
 <script type="application/json" id="data">__PAYLOAD__</script>
 <script>
@@ -81,13 +91,14 @@ const $=id=>document.getElementById(id)
 const {items,images}=JSON.parse($('data').textContent)
 const node=(tag,text,cls='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e}
 let episode,steps,pos=0,before=true,timer=null
-const labels={omit:'排除',keep:'保留',pause:'暂停'}
+const labels={omit:'排除',keep:'保留',pause:'暂停',check:'仅验证'}
 items.forEach((item,i)=>$('episode').add(new Option(item.platform+'　/　'+item.name,i)))
 function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
 function load(){
  stop()
  episode=items[$('episode').selectedIndex]
  steps=episode.steps
+ $('jump').hidden=!steps.some(s=>s.status==='pause')
  $('title').textContent=episode.name
  $('subtitle').textContent=episode.platform+'　·　'+episode.mode+'　·　'+steps.length+' 条记录　·　保留 '+episode.accepted+' 个动作块'+(episode.preplan?'　·　采用 L3 预案':'')
  $('score').textContent=(episode.success?'任务通过':episode.passed?'按预期暂停':'验证器拒绝')+(episode.commits==null?'':'　·　提交 '+episode.commits+' 次')
@@ -113,6 +124,15 @@ function show(){
  $('frame').src='data:image/png;base64,'+images[before?s.before:s.after]
  $('marker').style.display=s.point&&before?'block':'none'
  if(s.point){$('marker').style.left=s.point[0]/10+'%';$('marker').style.top=s.point[1]/10+'%'}
+ const path=s.path||[],visible=before&&path.length>=2
+ $('trail').style.display=visible?'block':'none'
+ if(visible){
+   const points=path.map(p=>p.join(',')).join(' ')
+   for(const id of ['back','line'])$(id).setAttribute('points',points)
+   for(const [id,p] of [['origin',path[0]],['target',path[path.length-1]]]){
+     $(id).setAttribute('cx',p[0]);$(id).setAttribute('cy',p[1])
+   }
+ }
  $('prev').disabled=pos===0
  $('next').disabled=pos===steps.length-1
  $('slider').value=pos
@@ -144,6 +164,11 @@ function play(){
  },1050)
 }
 $('episode').onchange=load
+$('jump').onclick=()=>{
+ let next=steps.findIndex((s,i)=>i>pos&&s.status==='pause')
+ if(next<0)next=steps.findIndex(s=>s.status==='pause')
+ if(next>=0){before=true;go(next)}
+}
 $('prev').onclick=()=>go(pos-1)
 $('next').onclick=()=>go(pos+1)
 $('slider').oninput=e=>go(Number(e.target.value))

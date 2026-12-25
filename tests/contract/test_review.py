@@ -35,6 +35,11 @@ class Review(IsolatedAsyncioTestCase):
                     await page.keyboard.press("ArrowRight")
                     self.assertIn("恢复", await page.locator("#info").inner_text())
                     await page.locator("#episode").select_option(value="1")
+                    await page.get_by_role("button", name="定位打断").click(
+                        timeout=3000
+                    )
+                    self.assertIn("停止", await page.locator("#action").inner_text())
+                    self.assertFalse(await page.locator("#trail").is_visible())
                     self.assertIn(
                         "提交 0 次", await page.locator("#score").inner_text()
                     )

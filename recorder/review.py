@@ -24,7 +24,7 @@ CASES = {
     "voice": "语音制动测试",
     "orbit": "转动与恢复视角",
     "before": "点红色前改口",
-    "stretch": "拉长后停止并检查三视图",
+    "stretch": "拉伸打断与三视图",
     "after": "点红色后改口",
     "recover": "回退后接管",
     "shortcut": "快捷键生效",
@@ -53,7 +53,38 @@ OPS = {
 }
 
 
-def describe(event):
+def describe(event, task=None):
+    if event["op"] in ("move", "click") and task in (
+        "blender_stretch",
+        "blender_color",
+    ):
+        from tasks.blender import material as colors
+        from tasks.blender import stretch as shape
+
+        names = {
+            shape.DISMISS: "关闭欢迎页",
+            shape.TOP: "切换顶视图",
+            shape.SCALE: "选择缩放工具",
+            shape.SELECT: "退出缩放工具",
+            shape.FRONT: "切换正视图",
+            shape.SIDE: "切换右视图",
+            colors.TAB: "材质属性",
+            colors.PREVIEW: "材质预览",
+            colors.SWATCH: "基础色",
+            colors.RED: "红色色盘位置",
+            colors.BLUE: "蓝色色盘位置",
+            colors.AWAY: "收起色盘",
+            colors.CENTER: "聚焦视口",
+        }
+        label = names.get(tuple(event["pixel_xy"]))
+        if label:
+            if (
+                task == "blender_color"
+                and event["op"] == "move"
+                and label not in ("收起色盘", "聚焦视口")
+            ):
+                return "移到" + label
+            return label
     value = event["value"]
     if isinstance(value, list):
         value = f"({value[0]:.0f}, {value[1]:.0f})"
@@ -88,6 +119,7 @@ def episode(root, images):
     by_id = {}
     current = None
     last_frame = 1
+    last_pointer = None
     for r in rows:
         k = r["type"]
         if k == "frame":
@@ -145,7 +177,7 @@ def episode(root, images):
             b = labels[r["chunk_id"]]
             events = b["events"]
             title = (
-                describe(events[0])
+                describe(events[0], task)
                 if len(events) == 1
                 else f"连续动作 · 已执行 {sum(b['mask'])}/{len(b['mask'])} 片"
             )
@@ -158,8 +190,26 @@ def episode(root, images):
             p = b["purpose"]
             status = "keep" if keep else "omit"
             note = "回执与验收通过" if keep else "未进入正向样本"
+            if task in ("blender_stretch", "blender_color") and events:
+                status = "check"
+                note = (
+                    "检查形状与控制权，只用于验证"
+                    if task == "blender_stretch"
+                    else "目标中途变更，只用于验证"
+                )
+                if task == "blender_stretch" and len(events) > 1:
+                    title = "沿 X 轴拉伸一次"
+                    note = "连续派发拖动路径，结果由三视图复核"
             if p == "rollback":
                 note = "撤销本次操作"
+            path = []
+            for event in events:
+                if event["op"] == "down" and last_pointer is not None and not path:
+                    path.append(last_pointer)
+                if event["op"] in ("click", "move"):
+                    last_pointer = event["value"]
+                    if event["op"] == "move":
+                        path.append(last_pointer)
             current = {
                 "title": title,
                 "time": r["timestamp_ms"],
@@ -173,6 +223,7 @@ def episode(root, images):
                 "status": status,
                 "note": note,
                 "point": next((e["value"] for e in events if e["op"] == "click"), None),
+                "path": path if len(path) >= 2 else [],
             }
             steps.append(current)
             by_id[b["chunk_id"]] = current

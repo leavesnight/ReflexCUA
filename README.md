@@ -22,7 +22,20 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 ```sh
 uv sync --locked --python 3.12
 uv run playwright install --only-shell chromium
-uv run python -m unittest discover -s tests/contract -v
+uv run --locked verify.py --browser
+```
+
+只跑基础测试用 `uv run --locked verify.py`。换成 `--desktop` 同时验证离线浏览器和隔离原生窗口。按需加 `--blender EXE` 和 Linux 专用的 `--audit`。已装好文中语音模型和 Blender 的机器可以直接跑完整验收。
+
+```sh
+uv run --locked --extra speech --extra echo verify.py --desktop --asr MODEL --blender EXE --report acceptance.json
+```
+
+将 MODEL、EXE 换成实际路径。Linux x86-64 具备审计依赖时再加 `--audit`。执行失败或选中的测试组被跳过时返回非零。报告只写入新文件，可省略 `--report`。测试在临时目录运行，不堆积调试批次。验收命令只按参数选择测试，保留浏览器路径和平台兼容设置。
+
+要保存演示轨迹，选择下面的单项命令。
+
+```sh
 uv run demo.py --repeat 5
 uv run demo.py --showcase
 uv run rename.py --case all
@@ -33,7 +46,7 @@ uv run motion.py
 uv run beacon.py --seed 42
 ```
 
-首次运行需要联网下载依赖和浏览器。Linux 还需满足 Chromium 的系统库依赖。--showcase 只运行一次文本改价，在动作之间增加等待以方便观看，不能用来评测速度。
+首次运行需要联网下载依赖和浏览器。Linux 还需满足 Chromium 的系统库依赖。演示的 `--showcase` 在动作之间增加等待以方便观看，不能用来评测速度。报价示例在这一模式下只跑一次文本改价。
 
 已在 Windows 11 主机和 VirtualBox Ubuntu 20.04.6 来宾分别验证了离线浏览器任务。Ubuntu 20.04 不在本版 Playwright 的支持范围内。本次来宾已有 Chrome 131 和中文字体，完成 uv sync 后，在来宾的同一个 shell 中用以下命令替代上面的浏览器安装步骤，再运行测试。该兼容配置仅用于本地离线任务。
 
@@ -144,7 +157,7 @@ uv run python -m recorder.dataset runs/windows/rename/latest runs/windows/motion
 uv run python -m recorder.dataset --verify sample.zip
 ```
 
-直接打开 HTML 查看每个动作前后的截图、点击位置、回执和筛选结果。单步播放按固定节奏展示，时间戳取自原日志。文件包含截图，默认只在本地使用。
+直接打开 HTML 查看每个动作前后的截图、点击位置、鼠标路径、回执和筛选结果。用“定位打断”跳到暂停点。单步播放按固定节奏展示，时间戳取自原日志。文件包含截图，默认只在本地使用。
 
 ZIP 仅含 Agent 正向样本、动作前可用的 PNG 和校验清单。回执与任务证据分别核对，未知来源、序号缺口、帧错位、录像缺失和未释放的按键都会阻止导出。误点、撤销、失败整轮、测试框架导出点击以及重复回放都不会成为正向标签。只有动作掩码为 1 的分片可计损失。没有导出真人示范或录音。旧格式缺少必要字段时请重新运行。批次与模型评测建议按任务和布局分组划分，避免同一画面进入训练和验证。
 

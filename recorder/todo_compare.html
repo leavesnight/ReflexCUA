@@ -48,6 +48,9 @@ h2:before{content:"";display:inline-block;height:13px;width:5px;border-radius:5p
 .checked{background:#f7f9fc;color:#405471;padding:9px 18px;border-top:1px solid #e6eaf0;font-size:13px;overflow-wrap:anywhere}
 .checked.bad{background:#fff6ee;color:#904417}
 #choices{display:none}
+#handoff{border-color:#d5c0e5;background:#fbf7fe;color:#674080;font-weight:600}
+.tabs{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media(max-width:480px){.tabs{width:100%;justify-content:space-between;gap:4px}.tabs button{font-size:13px;padding:6px 10px}}
 @media(max-width:760px){#choices{display:flex;margin:0 0 12px}#choices button{min-width:0;flex:1;font-size:12px;white-space:normal;overflow-wrap:anywhere;padding:4px}section.inactive{display:none}.checked{padding:9px 12px}}
 .track{min-width:180px;flex:1;gap:14px}
 .track output{width:68px;font-size:13px;font-weight:bold;white-space:nowrap;text-align:right}
@@ -57,10 +60,31 @@ input{width:100%;accent-color:#225a77;min-width:40px}
 .buttons{display:flex;gap:6px}
 footer{color:#52647b;font-size:12px;margin:12px 1px}
 @media(max-width:760px){.grid{grid-template-columns:1fr;gap:12px}header{padding:13px 0;gap:6px}.identity{font-size:16px}.identity span{font-size:14px}.row,.step{padding:10px 12px}nav{margin:12px 0}.tools{padding:11px;gap:8px;position:sticky;bottom:0;box-shadow:0 -4px 20px #192e4a0e}.tools .segment{width:100%}.tools .segment button{flex:1}.track{min-width:110px}.track output{width:auto}button{padding:6px 11px}.caption{font-size:11px}h2{font-size:16px}}
+#batch{border-top:1px solid #d5dfe7;margin-top:18px;padding-top:14px}
+#batch .heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px;margin-bottom:10px}
+#batch .heading b{font-size:16px}
+#models{overflow-wrap:anywhere}
+.sheet{overflow:auto;background:white;border:1px solid #d8e1e8;border-radius:12px}
+table{border-collapse:collapse;width:100%;text-align:right;font-size:13px}
+th,td{padding:8px 16px;white-space:nowrap}
+thead{background:#e9eff4;color:#3d5569;font-size:12px}
+th:first-child{text-align:left}
+tbody tr+tr{border-top:1px solid #edf0f4}
+td:nth-child(5){font-weight:bold}
+.win{color:#087356;background:#eefaf5}
+@media(max-width:760px){
+ #batch .heading b{font-size:14px}
+ table,tbody{display:block}
+ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:5px}
+ tbody th:first-child{grid-column:1/-1;white-space:normal;padding:0 0 3px;overflow-wrap:anywhere}
+ td{font-size:13px;padding:3px 0;text-align:center;white-space:normal;border-radius:6px}
+ td:before{content:attr(data-field);font-size:11px;display:block;color:#576c80;font-weight:400}
+}
 </style>
 <main>
 <header><div class="identity"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#13354b"/><path d="M7 18h6l3-10 5 20 3-10h5" fill="none" stroke="#7cf0cd" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg><b>ReflexCUA</b><span>屏幕决策对照</span></div><small id="context"></small></header>
-<nav><div id="goal"><h1></h1><p></p></div><div class="segment"><button id="start">01 初始要求</button><button id="change">02 改口后</button></div></nav>
+<nav><div id="goal"><h1></h1><p></p></div><div class="tabs"><div class="segment"><button id="start">01 初始要求</button><button id="change">02 改口后</button></div><button id="handoff" hidden>跳到纠错</button></div></nav>
 <div class="segment" id="choices" role="group" aria-label="选择对照记录"></div>
 <div class="grid" id="lanes"></div>
 <div class="tools">
@@ -69,6 +93,13 @@ footer{color:#52647b;font-size:12px;margin:12px 1px}
 <div class="segment"><button id="before">动作前</button><button id="after">动作后</button></div>
 </div>
 <footer>按每轮的决策序号对齐，固定节奏回放。橙色圆圈标记点击位置，先结束的一侧停在最后一帧。耗时包含交互等待或本机推理及通信，用于排查单步延迟。两轮均由独立检查器核对可见清单。</footer>
+<div id="batch" hidden>
+<div class="heading"><b id="range"></b><span class="caption" id="models"></span></div>
+<div class="sheet" tabindex="0" role="region" aria-label="多组测试统计"><table>
+<thead><tr><th>决策方式</th><th>清单顺序正确</th><th>首轮通过</th><th>改口后通过</th><th>两轮均通过</th><th>总动作</th><th>其中外部执行</th></tr></thead>
+<tbody id="scores"></tbody></table></div>
+<footer>上方回放展示单个示例。表格按同一批种子汇总，每项通过数都以全部任务为分母，未进入第二轮也计入。动作包含等待，不含提交验收。批量报告仅核对配对条件与计数，未保存逐帧截图。</footer>
+</div>
 </main>
 <template id="lane">
 <section>
@@ -85,6 +116,29 @@ const $=id=>document.getElementById(id);
 const d=JSON.parse($('data').textContent);
 const {lanes,turns,images}=d;
 document.querySelector('main').classList.toggle('triple',lanes.length===3);
+if(d.scores.rows.length){
+ const {seeds,rows}=d.scores;
+ $('batch').hidden=false;
+ $('range').textContent=seeds.length+' 组对照  ·  种子 '+seeds[0]+' – '+seeds.at(-1);
+ const names=Array.from(new Set(rows.map(r=>r.model).filter(Boolean)));
+ $('models').textContent=names.length===1?'本机模型  ·  '+names[0]:'';
+ for(const r of rows){
+  const tr=document.createElement('tr');
+  const local=r.driver==='local';
+  const base=local?(names.length===1?'本机':r.model):(r.driver==='terminal'?'外部交互':'外部接口');
+  const mode=(r.presentation==='form'?'表单':'直接')+(r.decoding==='gbnf'?' + 语法':'');
+  const label=base+(local?' · '+mode:'')+(r.reviewer?' + 复核':'');
+  const values=[label,r.initial_list_correct,r.first_passed,r.revision_passed,r.passed,r.actions,r.external];
+  values.forEach((v,i)=>{
+    const td=document.createElement(i?'td':'th');
+    td.textContent=i>0&&i<5?v+' / '+seeds.length:v;
+    if(!i)td.scope='row';else td.dataset.field=document.querySelectorAll("thead th")[i].textContent;
+    if(i===4&&v===seeds.length)td.className='win';
+    tr.append(td);
+  });
+  $('scores').append(tr);
+ }
+}
 let phase=0,pos=0,after=false,timer=null;
 $('context').textContent='TodoMVC  /  '+d.platform+'  ·  种子 '+d.seed+'  ·  起始帧一致 '+d.initial.slice(0,8);
 const cards=lanes.map((l,index)=>{
@@ -141,6 +195,19 @@ function draw(){
 }
 function jump(n){stop();pos=Math.max(0,Math.min(count()-1,n));draw()}
 function turn(n){phase=n;jump(0)}
+const fixes=lanes.flatMap((l,i)=>l.groups.flatMap((g,p)=>g.steps.map((s,j)=>({s,i,p,j}))))
+ .filter(({s})=>s.reviewer&&['type','click','hotkey'].includes(s.op));
+if(fixes.length){
+ let fix=0;
+ $('handoff').hidden=false;
+ $('handoff').onclick=()=>{
+  const {p,i,j}=fixes[fix];
+  $('choices').children[i].click();
+  phase=p;after=false;jump(j);
+  fix=(fix+1)%fixes.length;
+  if(fixes.length>1)$('handoff').textContent='下一次接管';
+ };
+}
 $('start').onclick=()=>turn(0);
 $('change').onclick=()=>turn(1);
 $('scrub').oninput=e=>jump(Number(e.target.value));

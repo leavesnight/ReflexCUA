@@ -3,10 +3,11 @@ import os
 import tempfile
 from pathlib import Path
 from unittest import IsolatedAsyncioTestCase, skipUnless
+from unittest.mock import patch
 
 from playwright.async_api import async_playwright
 
-from benchmarks.vision import review_counts
+from benchmarks.vision import measure, review_counts
 from inference.screens import envelope
 from recorder.todo_compare import build
 from tasks.todo.verify import verify
@@ -15,6 +16,31 @@ from visual import run
 
 @skipUnless(os.getenv("REFLEX_TODO_TEST") == "1", "pinned TodoMVC assets and Chromium")
 class Surface(IsolatedAsyncioTestCase):
+    async def test_benchmark_terminal_separates_actions_from_end_and_resets(self):
+        with (
+            patch("builtins.print") as transcript,
+            patch(
+                "inference.screens.read_command",
+                side_effect=["K next", "END", "END"] * 2,
+            ),
+        ):
+            result = await measure(None, 8080, 37, 2, driver="terminal")
+        self.assertEqual(result["driver"], "terminal")
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(result["passed"], 0)
+        self.assertEqual(result["external_actions"], 2)
+        self.assertEqual(result["external_decisions"], 6)
+        self.assertEqual(result["local_actions"], 0)
+        self.assertEqual(result["reviewer_actions"], 0)
+        self.assertEqual(result["revision_seen"], 2)
+        self.assertEqual([r["seed"] for r in result["results"]], [37, 38])
+        shown = [json.loads(call.args[0]) for call in transcript.call_args_list[1:]]
+        self.assertEqual([r["next_sequence"] for r in shown], [1, 2, 3] * 2)
+        self.assertNotEqual(shown[0]["png"], shown[3]["png"])
+        for view in shown:
+            self.assertFalse(Path(view["png"]).exists())
+            self.assertNotIn("result", view)
+
     async def test_review_preempts_repeat_and_resets_at_new_goal(self):
         primary, reviews = [], []
 
@@ -54,6 +80,8 @@ class Surface(IsolatedAsyncioTestCase):
             review_counts(root),
             {
                 "local_actions": 2,
+                "external_actions": 0,
+                "external_decisions": 0,
                 "reviewer_actions": 1,
                 "reviewer_decisions": 3,
                 "end_reviews": 1,

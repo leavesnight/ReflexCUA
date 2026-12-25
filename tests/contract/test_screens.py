@@ -5,10 +5,11 @@ from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
-from benchmarks.vision import summarize, summary
+from benchmarks.vision import measure, summarize, summary
 from inference.action_dsl import parse_line
 from inference.forms import READ_FORM, FormReader
 from inference.screens import Loopback, envelope, notice, payload, single_reply
+from recorder.todo_compare import scorecard
 from tasks.todo.app import assess, checked, policy, prepare, scenario
 from visual import review_trigger
 
@@ -30,6 +31,65 @@ def snapshot():
 
 
 class ScreenContract(IsolatedAsyncioTestCase):
+    async def test_external_driver_does_not_use_model_options(self):
+        for options in ({"grammar": True}, {"form": True}, {"review": "pipe"}):
+            with self.assertRaises(ValueError):
+                await measure(None, 8080, 0, 1, driver="pipe", **options)
+        with self.assertRaises(ValueError):
+            await measure("model", 8080, 0, 1, driver="terminal")
+
+    def test_batch_scorecard_rejects_unpaired_or_inconsistent_results(self):
+        manifest = {
+            "browser": "123",
+            "platform": "Windows",
+            "revision": "abcd",
+            "turn_limit": 18,
+        }
+
+        def success(seed):
+            return {
+                "seed": seed,
+                "actions": 9,
+                "initial_list_correct": True,
+                "first_passed": True,
+                "revision_passed": True,
+                "passed": True,
+                "initial_png_sha256": "same",
+                "target_rows": [
+                    next(i for i, (_, done) in enumerate(t["items"], 1) if done)
+                    for t in scenario(seed)
+                ],
+            }
+
+        data = {
+            "driver": "terminal",
+            "attempts": 2,
+            "initial_list_correct": 2,
+            "first_passed": 2,
+            "revision_passed": 2,
+            "passed": 2,
+            "decoding": "plain",
+            "results": [success(5), success(6)],
+        }
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        a, b = root / "a.json", root / "b.json"
+        a.write_text(json.dumps(data), "utf8")
+        scores = scorecard([a], "same", manifest)
+        self.assertEqual(scores["seeds"], [5, 6])
+        self.assertEqual(scores["rows"][0]["external"], 18)
+        for changed in (
+            {"passed": 1},
+            {"browser": "unknown"},
+            {"results": [success(6), success(7)]},
+            {"results": [success(5), success(5)]},
+            {"results": [success(5), {**success(6), "initial_png_sha256": "other"}]},
+            {"results": [success(5), {**success(6), "revision_passed": False}]},
+            {"results": [success(5), {**success(6), "target_rows": [0, 0]}]},
+        ):
+            b.write_text(json.dumps({**data, **changed}), "utf8")
+            with self.assertRaises(ValueError):
+                scorecard([a, b], "same", manifest)
+
     def test_review_only_matches_exact_end_or_repeat(self):
         view = snapshot()
         self.assertEqual(review_trigger(view, envelope(view, "END")), "end")

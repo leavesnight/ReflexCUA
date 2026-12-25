@@ -70,7 +70,85 @@ def lane(root, images, title):
     }
 
 
-def build(left, right, output, labels=None, *, third=None):
+def scorecard(paths, initial, manifest):
+    """Validate pairing and recompute totals. The source reports do not contain images."""
+    scores = []
+    seeds = None
+    for path in paths:
+        report = json.loads(path.read_text("utf-8-sig"))
+        for key in ("browser", "platform", "revision"):
+            require(
+                report.get(key, manifest[key]) == manifest[key],
+                "incompatible benchmark",
+            )
+        rows = report["results"]
+        seq = [r["seed"] for r in rows]
+        require(
+            1 <= len(seq) <= 100 and all(type(n) is int for n in seq),
+            "invalid seed list",
+        )
+        if seeds is None:
+            seeds = list(range(seq[0], seq[0] + len(seq)))
+        require(seq == seeds and report["attempts"] == len(seq), "unpaired seeds")
+        driver = report.get("driver", "local")
+        review = report.get("reviewer")
+        require(
+            driver in ("local", "terminal", "pipe")
+            and review in (None, "terminal", "pipe")
+            and (driver == "local" or not review),
+            "invalid controller",
+        )
+        fields = ("initial_list_correct", "first_passed", "revision_passed", "passed")
+        for r in rows:
+            require(r["initial_png_sha256"] == initial, "different benchmark PNG")
+            targets = [
+                next(i for i, (_, done) in enumerate(t["items"], 1) if done)
+                for t in scenario(r["seed"])
+            ]
+            require(r["target_rows"] == targets, "different benchmark targets")
+            require(
+                all(type(r[k]) is bool for k in fields)
+                and r["passed"] == (r["first_passed"] and r["revision_passed"]),
+                "invalid benchmark outcome",
+            )
+            require(
+                type(r["actions"]) is int
+                and 0 <= r["actions"] <= 2 * manifest["turn_limit"],
+                "invalid action count",
+            )
+        totals = {k: sum(r[k] for r in rows) for k in fields}
+        require(
+            all(report[k] == n for k, n in totals.items()), "benchmark totals disagree"
+        )
+        actions = sum(r["actions"] for r in rows)
+        external = actions if driver != "local" else 0
+        if review:
+            require(
+                all(
+                    type(r["reviewer_actions"]) is int
+                    and 0 <= r["reviewer_actions"] <= r["actions"]
+                    for r in rows
+                ),
+                "invalid reviewer count",
+            )
+            external = sum(r["reviewer_actions"] for r in rows)
+            require(external == report["reviewer_actions"], "review totals disagree")
+        scores.append(
+            {
+                **totals,
+                "actions": actions,
+                "external": external,
+                "driver": driver,
+                "reviewer": review,
+                "model": report.get("model"),
+                "presentation": report.get("presentation", "direct"),
+                "decoding": report["decoding"],
+            }
+        )
+    return {"seeds": seeds, "rows": scores}
+
+
+def build(left, right, output, labels=None, *, third=None, benchmarks=()):
     roots = [left, right] if third is None else [left, right, third]
     manifests = [load(path, "manifest.json") for path in roots]
     a = manifests[0]
@@ -101,6 +179,7 @@ def build(left, right, output, labels=None, *, third=None):
     require(len(set(starts)) == 1, "different initial PNGs")
     spec = {
         "lanes": lanes,
+        "scores": scorecard(benchmarks, starts[0], a),
         "images": images,
         "seed": a["seed"],
         "initial": starts[0],
@@ -125,5 +204,13 @@ if __name__ == "__main__":
     p.add_argument("third", type=Path, nargs="?")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--labels", nargs="+")
+    p.add_argument("--benchmarks", type=Path, nargs="+", default=())
     args = p.parse_args()
-    build(args.left, args.right, args.output, args.labels, third=args.third)
+    build(
+        args.left,
+        args.right,
+        args.output,
+        args.labels,
+        third=args.third,
+        benchmarks=args.benchmarks,
+    )

@@ -1,9 +1,10 @@
-"""Consecutive, unselected seeds for the local image-to-action model."""
+"""Consecutive, unselected seeds for a local model, external controller or both."""
 
 import argparse
 import asyncio
 import json
 import os
+import platform
 import tempfile
 from pathlib import Path
 from statistics import median
@@ -13,7 +14,7 @@ from playwright.async_api import async_playwright
 from inference.forms import FormReader
 from inference.screens import INSTRUCTIONS, Loopback, Terminal, pipe
 from recorder.evidence import load
-from tasks.todo.app import assess, scenario
+from tasks.todo.app import REF, assess, scenario
 from visual import run
 
 
@@ -74,45 +75,58 @@ def summary(results):
     }
 
 
-def review_counts(root):
+def review_counts(root, driver="local"):
     events = [
         json.loads(s) for s in (root / "events.jsonl").read_text("utf8").splitlines()
     ]
-    decisions = {
-        e["frame_id"]
-        for e in events
-        if e["type"] == "decision_received" and e.get("reviewer")
-    }
+    proposals = [e for e in events if e["type"] == "decision_received"]
+    decisions = {e["frame_id"] for e in proposals if e.get("reviewer")}
     actions = [e for e in events if e["type"] == "dispatch"]
     reviewed = sum(e["frame_id"] in decisions for e in actions)
     return {
         "reviewer_decisions": len(decisions),
         "reviewer_actions": reviewed,
-        "local_actions": len(actions) - reviewed,
+        "local_actions": len(actions) - reviewed if driver == "local" else 0,
+        "external_actions": 0 if driver == "local" else len(actions),
+        "external_decisions": 0 if driver == "local" else len(proposals),
         "end_reviews": sum(e.get("trigger") == "end" for e in events),
         "repeat_reviews": sum(e.get("trigger") == "repeat" for e in events),
     }
 
 
-async def measure(model, port, start, count, *, grammar=False, form=False, review=None):
+async def measure(
+    model, port, start, count, *, grammar=False, form=False, review=None, driver="local"
+):
     if not 1 <= count <= 100 or not 0 <= start <= 2**31 - count:
         raise ValueError("invalid seed range or count")
     cls = FormReader if form else Loopback
     if review not in (None, "terminal", "pipe"):
         raise ValueError("unknown reviewer")
-    if review == "terminal":
+    if driver not in ("local", "terminal", "pipe") or (driver == "local") != bool(
+        model
+    ):
+        raise ValueError("model required only for local driver")
+    if driver != "local" and (review or form or grammar):
+        raise ValueError("local options on external driver")
+    if review == "terminal" or driver == "terminal":
         print(INSTRUCTIONS, flush=True)
     results = []
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=os.getenv("REFLEX_CHROME"))
         try:
             for seed in range(start, start + count):
-                controller = cls(model, port, grammar=grammar)
-                with tempfile.TemporaryDirectory() as tmp:
+                with (
+                    tempfile.TemporaryDirectory() as tmp,
+                    tempfile.TemporaryDirectory(prefix="reflex-frames-") as frames,
+                ):
                     root = Path(tmp)
+                    if driver == "local":
+                        controller = cls(model, port, grammar=grammar)
+                    else:
+                        controller = Terminal(frames) if driver == "terminal" else pipe
                     reviewer = None
                     if review == "terminal":
-                        reviewer = Terminal(root)
+                        reviewer = Terminal(frames)
                     elif review == "pipe":
                         reviewer = pipe
                     result = await run(
@@ -120,7 +134,7 @@ async def measure(model, port, start, count, *, grammar=False, form=False, revie
                         root,
                         seed,
                         controller,
-                        driver="local",
+                        driver=driver,
                         model=model,
                         reviewer=reviewer,
                     )
@@ -128,13 +142,17 @@ async def measure(model, port, start, count, *, grammar=False, form=False, revie
                         {
                             **summarize(root, seed, result),
                             "rereads": getattr(controller, "readings", 0),
-                            **review_counts(root),
+                            **review_counts(root, driver),
                         }
                     )
         finally:
             await browser.close()
     return {
         "model": model,
+        "platform": platform.system(),
+        "browser": browser.version,
+        "revision": REF,
+        "driver": driver,
         "decoding": "gbnf" if grammar else "plain",
         "presentation": "form" if form else "direct",
         "reviewer": review,
@@ -142,6 +160,8 @@ async def measure(model, port, start, count, *, grammar=False, form=False, revie
             key: sum(r[key] for r in results)
             for key in (
                 "local_actions",
+                "external_actions",
+                "external_decisions",
                 "reviewer_actions",
                 "reviewer_decisions",
                 "end_reviews",
@@ -155,7 +175,10 @@ async def measure(model, port, start, count, *, grammar=False, form=False, revie
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", required=True)
+    parser.add_argument(
+        "--driver", choices=("local", "terminal", "pipe"), default="local"
+    )
+    parser.add_argument("--model")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument(
         "--form", action="store_true", help="Use the optional form reader"
@@ -170,10 +193,12 @@ if __name__ == "__main__":
         "--report", type=Path, help="Write a new JSON report instead of printing it"
     )
     args = parser.parse_args()
-    if args.review and args.report is None:
-        parser.error(
-            "use --report with --review to keep the controller channel separate"
-        )
+    if (args.driver == "local") != bool(args.model):
+        parser.error("--model is required only with the local driver")
+    if args.driver != "local" and (args.review or args.form or args.grammar):
+        parser.error("--review, --form and --grammar require the local driver")
+    if (args.review or args.driver != "local") and args.report is None:
+        parser.error("use --report to keep the controller channel separate")
     if args.report is not None and (
         args.report.exists() or not args.report.parent.is_dir()
     ):
@@ -188,6 +213,7 @@ if __name__ == "__main__":
                 grammar=args.grammar,
                 form=args.form,
                 review=args.review,
+                driver=args.driver,
             )
         ),
         indent=2,

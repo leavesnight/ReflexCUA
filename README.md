@@ -82,7 +82,9 @@ uv run --locked python -m benchmarks.vision --model MODEL_ID --port 8080 --seed 
 uv run --locked python -m recorder.todo_compare runs/windows/todo_terminal/latest runs/windows/todo_local/latest --output todo-compare.html
 ```
 
-外部控制器接入 `--driver pipe` 的协议、验收方式和局限见[实现指南](docs/CUA.md#逐帧视觉决策)。
+**Windows 上的 8 组双轮任务**。Codex 逐帧独立操作通过 8 组。Qwen3-VL 8B 用表单提示和语法约束独立通过 1 组，加 Codex 复核后通过 8 组。复核把外部决策从 88 次降到 32 次，总动作从 72 个增到 114 个。三种方式用了同一批清单，Codex 先复核再独立操作。这是单一网页上的非盲对照。
+
+用 `--form --grammar` 开启表单提示和命令语法约束。再加 `--review terminal`，本机模型要结束或第三次重复同一动作时，交给外部控制器看图决定。详见[逐组结果和复现命令](docs/vision.md)及[外部接口与验收边界](docs/CUA.md#逐帧视觉决策)。
 
 ## 原生窗口与虚拟机
 

@@ -13,3 +13,5 @@ __pycache__/
 /material.mp4
 /stretch.mp4
 /acceptance.json
+*.gguf
+/todo-compare.html

@@ -4,6 +4,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 
 | 任务 | 输入和控制 | 验收依据 |
 |---|---|---|
+| todo | 交互式 Agent 或本机视觉模型，逐图决定下一步，完成后改口 | 两轮清单的文字、顺序、勾选状态、筛选和草稿，逐步核对输入与截图 |
 | quote | 固定策略填写两项报价，提交前改口 | CSV、单次下载回执、旧计划被拒绝 |
 | strict_quote | Ubuntu 上将报价策略放在独立进程，按截图逐步提案 | 每步独立审计、输入与截图核对、CSV 和外部文件指纹 |
 | rename | 尝试快捷键，误开面板后回退，重新定位并填入“终稿” | 回退前后截图、输入焦点、名称与提交次数 |
@@ -55,6 +56,33 @@ export REFLEX_CHROME=/usr/bin/google-chrome
 export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu22.04-x64
 uv run playwright install ffmpeg
 ```
+
+## 让模型自己看图决定下一步
+
+用第三方 [TodoMVC](https://github.com/tastejs/todomvc) 测试。首次准备下载并核验 11 个固定版本的网页资源。之后在断网的 Chromium 上运行。每轮给任务目标、当前截图、可输入文字和本轮动作记录，不提供控件坐标或预设解法。
+
+```sh
+uv run --locked python -m tasks.todo.app
+uv run --locked verify.py --todo
+uv run --locked visual.py --driver terminal --seed 418308206
+```
+
+交互模式每步会打印截图路径。查看后输入一行指令，等待新截图。比如 `C 500 500` 是点画面中心，`K enter` 是回车，`END` 是交给验收器。结束第一轮后会收到修改后的目标。截图路径在程序退出后失效，成功批次在 `runs/<平台>/todo_terminal/latest`。
+
+已在本机启动支持图片的 OpenAI 兼容推理服务时，可以在相同种子下换用模型。把 MODEL_ID 和端口换成实际配置。加 `--collect` 会保存失败现场。
+
+```sh
+uv run --locked visual.py --driver local --model MODEL_ID --port 8080 --seed 418308206
+uv run --locked python -m benchmarks.vision --model MODEL_ID --port 8080 --seed 418308207 --count 8
+```
+
+在 Windows 上对照两次成功的调试结果。指定批次也可换成保留下来的失败现场。回放按决策序号对齐，保留每次的原始截图和点击坐标。
+
+```sh
+uv run --locked python -m recorder.todo_compare runs/windows/todo_terminal/latest runs/windows/todo_local/latest --output todo-compare.html
+```
+
+外部控制器接入 `--driver pipe` 的协议、验收方式和局限见[实现指南](docs/CUA.md#逐帧视觉决策)。
 
 ## 原生窗口与虚拟机
 

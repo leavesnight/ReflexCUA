@@ -19,12 +19,16 @@ FLAGS = (
     "REFLEX_ASR",
     "REFLEX_BLENDER",
     "REFLEX_AUDIT_TEST",
+    "REFLEX_TODO_TEST",
 )
 
 
 def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--browser", action="store_true", help="exercise offline Chromium")
+    p.add_argument(
+        "--todo", action="store_true", help="include the pinned offline TodoMVC surface"
+    )
     p.add_argument(
         "--desktop",
         action="store_true",
@@ -58,7 +62,7 @@ def configure(args):
     requested = set()
     if args.report and (args.report.exists() or not args.report.parent.is_dir()):
         raise ValueError("report requires a new file in an existing directory")
-    if args.desktop or args.browser or args.asr or args.audit:
+    if args.desktop or args.browser or args.asr or args.audit or args.todo:
         flags["REFLEX_BROWSER_TEST"] = "1"
         requested.update(
             (
@@ -74,6 +78,15 @@ def configure(args):
     if args.desktop:
         flags["REFLEX_NATIVE_TEST"] = "1"
         requested.add("test_beacon")
+    if args.todo:
+        from tasks.todo.app import CACHE, DIGESTS, checked
+
+        for name in DIGESTS:
+            if not (CACHE / name).is_file():
+                raise ValueError("run python -m tasks.todo.app to prepare TodoMVC")
+            checked(name, (CACHE / name).read_bytes())
+        flags["REFLEX_TODO_TEST"] = "1"
+        requested.add("test_todo_surface")
     if args.desktop or args.blender:
         if sys.platform not in ("win32", "linux"):
             raise ValueError("native tests require Windows or Linux")

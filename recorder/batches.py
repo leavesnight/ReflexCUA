@@ -23,6 +23,9 @@ def batch_dir(base: Path, task: str, collect: bool = False, *, output=None):
         "blender_stretch",
         "voice",
         "demonstrations",
+        "todo_terminal",
+        "todo_local",
+        "todo_pipe",
     ):
         raise ValueError("Unknown task")
     system = platform.system().lower()

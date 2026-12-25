@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>屏幕决策对照 · ReflexCUA</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#152335;background:#f2f5f7;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1440px;padding:0 clamp(14px,3vw,48px) 32px;margin:auto}
+header,nav,.row,.tools,.identity,.result,.step,.track,.segment{display:flex;align-items:center;gap:12px}
+header,nav,.row,.tools,.step{justify-content:space-between}
+header{padding:20px 0;border-bottom:1px solid #dbe1e6;flex-wrap:wrap}
+.identity{font-size:18px;letter-spacing:-.5px}
+.identity b{font-weight:750}
+.identity span{font-size:15px;letter-spacing:.04em;border-left:1px solid #b8c1cb;padding-left:14px}
+header svg{width:34px;height:34px}
+header small{font-size:12px;letter-spacing:.5px;color:#445465}
+nav{margin:20px 0 14px;flex-wrap:wrap}
+button{color:inherit;font:inherit;cursor:pointer;min-height:36px;background:#fff;border:1px solid #d3dae0;padding:6px 15px;border-radius:9px;white-space:nowrap}
+button:hover:enabled{border-color:#456379}
+button:disabled{cursor:auto;opacity:.42}
+button:focus-visible,input:focus-visible{outline:3px solid #1198db;outline-offset:3px}
+.segment{gap:3px;background:#e3e9ef;border-radius:10px;padding:4px}
+.segment button{background:transparent;color:#52647b;border:none;padding:5px 14px;min-height:32px}
+.segment button[aria-pressed=true]{color:#172c40;background:white;box-shadow:0 1px 3px #20304819;font-weight:650}
+h1{font-size:clamp(20px,2vw,28px);line-height:1.3;margin:6px 0 3px;font-weight:700}
+#goal p{margin:0;color:#53667a}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+section{min-width:0;background:white;border:1px solid #d8e1e8;border-radius:16px;overflow:hidden;box-shadow:0 3px 13px #27314706;--ink:#127561}
+section+section{--ink:#3856b3}
+.row{padding:14px 18px;gap:8px;flex-wrap:wrap}
+h2{font-size:18px;line-height:1.3;margin:2px 0;overflow-wrap:anywhere}
+.caption{color:#607286;font-size:12px}
+h2:before{content:"";display:inline-block;height:13px;width:5px;border-radius:5px;margin-right:9px;background:var(--ink)}
+.result{color:#087356;background:#e4f6ee;border-radius:7px;padding:4px 9px;font-size:12px;font-weight:650}
+.result.bad{color:#a1491a;background:#fff1e5}
+.stage{aspect-ratio:1.5;background:#fafafa;position:relative;border-block:1px solid #e5eaee;display:grid;place-items:center;color:#788596}
+.stage img{width:100%;height:auto;display:block}
+[hidden]{display:none!important}
+.pin{width:30px;height:30px;position:absolute;transform:translate(-50%,-50%);border-radius:50%;border:2px solid #df5a16;box-shadow:0 0 0 5px #f967182d;pointer-events:none}
+.pin:before{content:"";position:absolute;inset:9px;background:#df5a16;border-radius:50%}
+.step{padding:13px 18px;min-height:56px;flex-wrap:wrap;gap:4px}
+.step strong{color:var(--ink);font-size:15px}
+.track{min-width:180px;flex:1;gap:14px}
+.track output{width:68px;font-size:13px;font-weight:bold;white-space:nowrap;text-align:right}
+input{width:100%;accent-color:#225a77;min-width:40px}
+.tools{margin-top:16px;padding:14px;gap:14px;background:white;border:1px solid #d8e1e8;border-radius:14px;flex-wrap:wrap}
+#play{background:#183a52;border-color:#183a52;color:white;min-width:88px}
+.buttons{display:flex;gap:6px}
+footer{color:#52647b;font-size:12px;margin:12px 1px}
+@media(max-width:760px){.grid{grid-template-columns:1fr;gap:12px}header{padding:13px 0;gap:6px}.identity{font-size:16px}.identity span{font-size:14px}.row,.step{padding:10px 12px}nav{margin:12px 0}.tools{padding:11px;gap:8px;position:sticky;bottom:0;box-shadow:0 -4px 20px #192e4a0e}.tools .segment{width:100%}.tools .segment button{flex:1}.track{min-width:110px}.track output{width:auto}button{padding:6px 11px}.caption{font-size:11px}h2{font-size:16px}}
+</style>
+<main>
+<header><div class="identity"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#13354b"/><path d="M7 18h6l3-10 5 20 3-10h5" fill="none" stroke="#7cf0cd" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/></svg><b>ReflexCUA</b><span>屏幕决策对照</span></div><small id="context"></small></header>
+<nav><div id="goal"><h1></h1><p></p></div><div class="segment"><button id="start">01 初始要求</button><button id="change">02 改口后</button></div></nav>
+<div class="grid" id="lanes"></div>
+<div class="tools">
+<div class="buttons"><button id="prev" aria-label="上一步">←</button><button id="play">播放</button><button id="next" aria-label="下一步">→</button></div>
+<div class="track"><input id="scrub" type="range" min="0" value="0" aria-label="决策序号"><output id="number"></output></div>
+<div class="segment"><button id="before">动作前</button><button id="after">动作后</button></div>
+</div>
+<footer>按每轮的决策序号对齐，固定节奏回放。橙色圆圈标记点击位置，先结束的一侧停在最后一帧。耗时包含交互等待或本机推理及通信，用于排查单步延迟。两轮均由独立检查器核对可见清单。</footer>
+</main>
+<template id="lane">
+<section>
+<div class="row"><div><h2></h2><div class="caption"></div></div><div class="result"></div></div>
+<div class="stage"><img alt="TodoMVC 界面截图"><span class="pin" hidden></span><span class="absent" hidden>未进入本轮</span></div>
+<div class="step"><strong></strong><span class="caption"></span></div>
+</section>
+</template>
+<script type="application/json" id="data">__COMPARISON__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const d=JSON.parse($('data').textContent);
+const {lanes,turns,images}=d;
+let phase=0,pos=0,after=false,timer=null;
+$('context').textContent='TodoMVC  /  '+d.platform+'  ·  种子 '+d.seed+'  ·  起始帧一致 '+d.initial.slice(0,8);
+const cards=lanes.map(l=>{
+ const item=$('lane').content.firstElementChild.cloneNode(true);
+ item.querySelector('h2').textContent=l.title;
+ const kind={terminal:'交互输入',pipe:'标准输入',local:'本机视觉模型'}[l.driver];
+ item.querySelector('.row .caption').textContent=kind+' · 全程 '+l.actions+' 个动作';
+ $('lanes').append(item);
+ return sel=>item.querySelector(sel);
+});
+function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+const count=()=>Math.max(...lanes.map(l=>l.groups[phase]?.steps.length||0));
+const desc=s=>({type:'输入「'+s.value+'」',hotkey:'按键 '+s.value,click:'点击  '+(s.target||[]).join(', ')+' px',wait:'等待 '+s.value+' ms',end:'提交验收',stopped:'停止执行'}[s.op]);
+function draw(){
+ const n=count();
+ $('scrub').max=Math.max(0,n-1);
+ $('scrub').value=pos;
+ $('number').textContent=(pos+1)+' / '+n;
+ $('prev').disabled=pos===0;
+ $('next').disabled=pos>=n-1;
+ $('change').disabled=!lanes.some(l=>l.groups[1]);
+ for(const [id,v] of [['start',phase===0],['change',phase===1],['before',!after],['after',after]])$(id).setAttribute('aria-pressed',String(v));
+ const names=turns[phase].items;
+ $('goal').querySelector('h1').textContent=(phase?'改为只勾选「':'只勾选「')+names.find(x=>x[1])[0]+'」';
+ $('goal').querySelector('p').textContent=(phase?'保留原顺序':'按顺序添加')+' · '+names.map(x=>x[0]).join('  /  ');
+ lanes.forEach((l,i)=>{
+  const el=cards[i],g=l.groups[phase];
+  el('img').hidden=!g;el('.absent').hidden=!!g;el('.pin').hidden=true;
+  el('.result').classList.toggle('bad',!g?.passed);
+  el('.result').textContent=g?((g.passed?'通过':'未通过')+' · '+g.actions+' 个动作'):'未执行';
+  if(!g){el('.step strong').textContent='—';el('.step span').textContent='';return}
+  const last=g.steps.length-1,idx=Math.min(pos,last),s=g.steps[idx],view=g.steps[after?Math.min(last,idx+1):idx];
+  el('img').src='data:image/png;base64,'+images[view.image];
+  el('.step strong').textContent=pos>last?'本轮已结束':desc(s);
+  const ms=s.ms==null?'':(s.ms/1000).toFixed(2)+' 秒';
+  el('.step span').textContent='帧 '+view.frame+(pos<=last&&ms?'  ·  '+ms:'');
+  if(s.target&&!after){const pin=el('.pin');pin.hidden=false;pin.style.left=s.target[0]/960*100+'%';pin.style.top=s.target[1]/640*100+'%'}
+ });
+}
+function jump(n){stop();pos=Math.max(0,Math.min(count()-1,n));draw()}
+function turn(n){phase=n;jump(0)}
+$('start').onclick=()=>turn(0);
+$('change').onclick=()=>turn(1);
+$('scrub').oninput=e=>jump(Number(e.target.value));
+$('before').onclick=()=>{after=false;draw()};
+$('after').onclick=()=>{after=true;draw()};
+$('prev').onclick=()=>jump(pos-1);
+$('next').onclick=()=>jump(pos+1);
+$('play').onclick=()=>{
+ if(timer){stop();return}
+ if(pos===count()-1)pos=0;
+ $('play').textContent='暂停';draw();
+ timer=setInterval(()=>{if(pos<count()-1)pos++;else if(!phase&&!$('change').disabled){phase=1;pos=0}else{stop();return}draw()},1500);
+};
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='ArrowLeft')jump(pos-1);if(e.key==='ArrowRight')jump(pos+1)});
+draw();
+</script></html>

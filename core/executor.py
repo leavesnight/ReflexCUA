@@ -44,6 +44,7 @@ class Executor:
         self.frame = 0
         self.held = set()
         self.pending_speech = set()
+        self.in_flight = False
         self.stop = asyncio.Event()
         self.lock = asyncio.Lock()
         self.chunk = 0
@@ -205,6 +206,7 @@ class Executor:
             count = 0
             reason = "complete"
             post = None
+            self.in_flight = True
             try:
                 for i, s in enumerate(actions):
                     due = start + s.at_ms
@@ -266,6 +268,7 @@ class Executor:
                 reason = "unknown"
                 raise
             finally:
+                self.in_flight = False
                 if self.stop.is_set():
                     await self.release()
                 detail = dict(

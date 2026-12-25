@@ -4,14 +4,71 @@ from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock
 
+from core.action_chunk import CANVAS, Slice
 from core.executor import Executor
 from core.session import Session
+from inference.action_dsl import bind
 from realtime.speech import SpeechGate
 from recorder.audio import AudioTracks, residual_rms
 from recorder.windows import windows
 
 
 class Streams(IsolatedAsyncioTestCase):
+    async def test_partial_releases_held_inputs_between_chunks(self):
+        for last in ("改成蓝色", "取消", "我来", "嗯"):
+            with self.subTest(final=last):
+                device = AsyncMock()
+                ex = Executor(device, Mock(now=Mock(return_value=1)), policy=CANVAS)
+                await ex.observe()
+                session = Session(ex)
+                gate = SpeechGate(session)
+                await session.step(bind(Slice(0, "down", "left"), 1, 1))
+                await session.step(bind(Slice(0, "keydown", "w"), 1, 2))
+                self.assertEqual(ex.held, {"key:w", "left"})
+                await gate.accept(7, "", speaker="user", final=False)
+                self.assertFalse(ex.held)
+                self.assertEqual(
+                    [x.args for x in device.send.await_args_list[-2:]],
+                    [("keyup", "w"), ("up", "left")],
+                )
+                self.assertEqual(session.owner, "paused")
+                with self.assertRaises(PermissionError):
+                    await session.resume()
+                await gate.accept(7, last, speaker="user", final=True)
+                self.assertEqual(session.owner, "human" if last == "我来" else "paused")
+                if last in ("取消", "我来"):
+                    with self.assertRaises(PermissionError):
+                        await session.resume()
+                else:
+                    self.assertEqual(session.epoch, 1)
+                await session.resume(
+                    new_goal=last == "取消", human_release=last == "我来"
+                )
+                await session.close()
+
+    async def test_empty_partial_revokes_before_delayed_action(self):
+        ex = Executor(AsyncMock(), Mock(now=Mock(return_value=1)))
+        await ex.observe()
+        session = Session(ex)
+        gate = SpeechGate(session)
+        queued = asyncio.create_task(
+            session.step(bind(Slice(990, "hotkey", "Enter"), 1, 1))
+        )
+        await asyncio.sleep(0)
+        self.assertTrue(ex.in_flight)
+        await gate.accept(8, "", speaker="user", final=False)
+        receipt = await asyncio.wait_for(queued, timeout=0.5)
+        self.assertEqual(receipt["stop_reason"], "interrupt")
+        self.assertEqual(receipt["executed_count"], 0)
+        self.assertFalse(ex.in_flight)
+        await gate.accept(8, "算了", speaker="user", final=False)
+        await gate.accept(8, "算了", speaker="user", final=True)
+        with self.assertRaises(PermissionError):
+            await session.resume()
+        await session.resume(new_goal=True)
+        self.assertEqual(session.epoch, 1)
+        await session.close()
+
     async def test_already_queued_submit_blocked(self):
         device = AsyncMock()
         ex = Executor(device, Mock(now=Mock(return_value=1)))

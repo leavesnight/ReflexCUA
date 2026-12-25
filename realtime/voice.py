@@ -67,7 +67,11 @@ async def recognize(session, engine, blocks, *, tracks=None, turn=1, on_pending=
                 result["intent"] = kind
         value = await asyncio.to_thread(engine.read, b"", final=True)
         result["recognized_characters"] = len(value)
-        if not value and (started is not None or previous):
+        if (
+            not value
+            and (started is not None or previous)
+            and not session.ex.stop.is_set()
+        ):
             # Unresolved activity must not silently authorize a queued save.
             await session.interrupt("unrecognized speech", "asr")
         final = await gate.accept(turn, value, speaker="user", final=True)

@@ -3,6 +3,7 @@
 import json
 from math import ceil
 from pathlib import Path
+from statistics import median
 
 
 def metrics(rows):
@@ -12,6 +13,11 @@ def metrics(rows):
         )
 
     stops = {}
+    confirmed = set()
+    owner = "agent"
+    paused = False
+    ownership_violations = 0
+    plan = 1
     stale = 0
     latencies = []
     errors = []
@@ -23,14 +29,30 @@ def metrics(rows):
             raise ValueError("sequence gap")
         kind = event["type"]
         t = event["timestamp_ms"]
-        if kind == "interrupt":
-            stops[event["old_plan_id"]] = t
+        if kind == "ownership":
+            owner = event["owner"]
+        elif kind == "replan":
+            plan = event["plan_id"]
+        elif kind == "resume":
+            paused = False
+        elif kind == "interrupt":
+            stops[event["old_plan_id"]] = event.get("received_ms", t)
+            plan = event["plan_id"]
+            paused = True
         elif kind == "stopped":
-            latencies.append(t - stops[event["old_plan_id"]])
+            old = event["old_plan_id"]
+            if old not in stops or old in confirmed:
+                raise ValueError("unexpected stop receipt")
+            confirmed.add(old)
+            latency = event.get("stopped_ms", t) - stops[old]
+            if latency < 0:
+                raise ValueError("reversed stop time")
+            latencies.append(latency)
         elif kind == "frame":
             frames[event["frame_id"]] = event.get("capture_ms", t)
         elif kind == "dispatch":
-            stale += int(event["plan_id"] in stops)
+            stale += int(event["plan_id"] != plan)
+            ownership_violations += int(owner != "agent" or paused)
             errors.append(abs(t - event["due_ms"]))
             ages.append(t - frames[event["frame_id"]])
         elif kind == "candidate":
@@ -39,6 +61,10 @@ def metrics(rows):
     return {
         "dispatches": len(errors),
         "stale_dispatches": stale,
+        "ownership_violations": ownership_violations,
+        "unconfirmed_stops": len(stops) - len(confirmed),
+        "stop_count": len(latencies),
+        "stop_median_ms": round(median(latencies), 3) if latencies else None,
         "stop_p95_ms": p95(latencies),
         "dispatch_error_p95_ms": p95(errors),
         "observation_age_p95_ms": p95(ages),

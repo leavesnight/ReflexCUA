@@ -73,6 +73,7 @@ uv run python -m recorder.material_video runs/linux/blender_color/latest --font 
 
 ```sh
 uv run --extra speech voice.py --model MODEL --wav MODEL/test_wavs/0.wav
+uv run --extra speech python -m benchmarks.barge_in --repeat 2 --asr MODEL
 ```
 
 此命令读取已有单声道 16 kHz PCM16 WAV，不调用麦克风。按每 40 ms 一帧送入 CPU 识别。第一段部分转写到达时试一次导出，必须被拦住。普通讲话无法确认意图时暂停。默认日志只含转写长度、意图和时序。需要保存授权输入时显式加 `--keep-audio`。只在本人确认环境适合录音时使用下面这条可选命令，启用默认麦克风 5 秒。Linux 需要 PortAudio。实测用 WAV，未打开真实设备。
@@ -87,6 +88,8 @@ uv run --extra speech --extra microphone voice.py --model MODEL --mic-seconds 5
 uv run --extra speech --extra echo python -m benchmarks.echo MODEL MODEL/test_wavs/1.wav MODEL/test_wavs/0.wav
 uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/1.wav --reference MODEL/test_wavs/0.wav
 ```
+
+不带模型也能执行 `uv run python -m benchmarks.barge_in`。测试按住左键和 W、D 拖拽，检查页面实际收到的按键、移动和释放。8 类转写事件覆盖停止、改口、取消、人工接管、来源未知、附和、Agent 和系统回放。加 `--asr MODEL` 会在每轮增加一条流式 WAV，仍不打开麦克风。
 
 ## 看结果
 

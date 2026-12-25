@@ -32,8 +32,6 @@ class SpeechGate:
         words = re.sub(r"[\s。！？!?，,.]+", "", text).lower()
         if not final:
             self.session.pending_speech.add(turn)
-            if turn in self.early:
-                return "ignore"
         else:
             self.seen.add(turn)
             self.session.pending_speech.discard(turn)
@@ -48,8 +46,18 @@ class SpeechGate:
         ):
             kind = "pause"
         elif not final:
+            if turn in self.early:
+                return "ignore"
+            # A press may span chunks. Waiting for the next slice or for the
+            # transcript to settle could leave a drag or a game key stuck.
+            ex = self.session.ex
+            if (ex.held or ex.in_flight) and not ex.stop.is_set():
+                self.early[turn] = "buffer"
+                ex.log.emit("speech_hold", speaker=speaker, turn=turn)
+                await self.session.interrupt("pending speech", "asr")
             return "buffer"
         elif not words:
+            self.early.pop(turn, None)
             return "ignore"
         elif words in ACK:
             kind = "backchannel"
@@ -68,6 +76,14 @@ class SpeechGate:
         if kind != "backchannel":
             if kind == "cancel":
                 self.session.cancelled = True
+            if (
+                prior
+                and self.session.ex.stop.is_set()
+                and (kind != "takeover" or self.session.owner == "human")
+            ):
+                # The same turn has already retired the plan. A newly recognized
+                # cancellation still latches, and takeover can raise ownership.
+                return kind
             await self.session.interrupt(
                 text if final and self.keep_text else kind, "asr", kind == "takeover"
             )

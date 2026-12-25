@@ -117,6 +117,32 @@ def approved(root, meta, rows, verdict, blocks):
                 )
             if hit[2]:
                 good[b["chunk_id"]] = "选择带白色十字的目标"
+    elif task == "blender":
+        from PIL import Image
+
+        from tasks.blender.verify import measure
+
+        screens = {}
+        for r in of("checkpoint"):
+            with Image.open(asset(root, f"frames/{r['frame_id']:04}.png")) as image:
+                screens[r["name"]] = image.convert("RGB")
+        require(
+            measure(screens)["verified"]
+            and [r["middle_up"] for r in of("release_check")] == [True]
+            and [e["button"] for e in of("cleanup")] == ["middle"]
+            and len(of("interrupt")) == 1,
+            "unverified Blender state",
+        )
+        require(
+            [r["value"] for r in of("dispatch") if r["op"] == "hotkey"]
+            == ["Escape", "KP_1", "KP_1", "s", "2", "Return", "Control+z"],
+            "Blender keys",
+        )
+        for b in blocks:
+            if b["plan_id"] == 1 and b["events"][0]["value"] != "Escape":
+                good[b["chunk_id"]] = "切到正视图，再按住中键旋转视角"
+            elif b["plan_id"] == 2:
+                good[b["chunk_id"]] = "恢复正视图，把立方体放大至两倍，再撤销缩放"
     elif task == "motion":
         if meta["case"] == "replay":
             return {}

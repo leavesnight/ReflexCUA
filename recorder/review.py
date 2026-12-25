@@ -11,12 +11,14 @@ from recorder.dataset import approved, discover
 from recorder.evidence import asset, read_episode, require
 
 NAMES = {
+    "blender": "Blender",
     "rename": "稿件改名",
     "quote": "报价单",
     "motion": "连续拖拽",
     "beacon": "信号游戏",
 }
 CASES = {
+    "orbit": "转动与恢复视角",
     "recover": "回退后接管",
     "shortcut": "快捷键生效",
     "direct": "第二入口生效",
@@ -81,6 +83,15 @@ def episode(root, images):
         k = r["type"]
         if k == "frame":
             last_frame = r["frame_id"]
+        elif k == "checkpoint" and current:
+            current["after"] = include(r["frame_id"])
+            current["note"] = {
+                "front": "已确认正视图",
+                "orbit": "视角已改变，中键释放",
+                "restored": "已恢复正视图",
+                "scaled": "立方体放大至两倍",
+                "undone": "撤销后与基线一致",
+            }[r["name"]]
         elif k in ("decision", "attempt"):
             level = r["level"]
         elif k == "handback":

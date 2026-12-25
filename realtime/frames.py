@@ -37,9 +37,12 @@ class Feed:
             await asyncio.sleep(max(0, deadline - monotonic()))
 
     async def encode(self, path):
+        first = await self.queue.get()
+        if first is None:
+            return
         writer = imageio_ffmpeg.write_frames(
             str(path),
-            (800, 500),
+            first[1].size,
             fps=self.fps,
             codec="libx264",
             macro_block_size=1,
@@ -47,12 +50,14 @@ class Feed:
         )
         await asyncio.to_thread(writer.send, None)
         try:
-            while (item := await self.queue.get()) is not None:
+            item = first
+            while item is not None:
                 ts, image = item
                 await asyncio.to_thread(writer.send, image.tobytes())
                 self.log.emit("video_frame", index=self.index, capture_ms=ts)
                 self.index += 1
                 self.ready.set()
+                item = await self.queue.get()
         finally:
             await asyncio.to_thread(writer.close)
 

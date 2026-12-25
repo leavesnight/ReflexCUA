@@ -8,6 +8,7 @@ ReflexCUA 用截图和受限键鼠动作来执行、记录、回放和验证电�
 | rename | 尝试快捷键，误开面板后回退，重新定位并填入“终稿” | 回退前后截图、输入焦点、名称与提交次数 |
 | motion | 按住、移动、打断、释放、回放 | 页面收到的原始指针轨迹逐点相同 |
 | beacon | 从截图选择带十字的信号，避开颜色干扰 | 进度条、独立进程的最终回执和实际派发数 |
+| blender | 在 Ubuntu 独立显示器转动视角，中途停下，恢复后缩放并撤销 | 选中轮廓、缩放字段、平台中键状态和旧动作派发数 |
 | bridge | 可信控制器通过标准输入输出操作报价页 | 返回截图、计划版本、执行片数和控制权 |
 
 ## 快速运行
@@ -45,6 +46,17 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 
 在已有 VirtualBox 来宾内放好同版项目、依赖和 Xvfb。宿主执行 `uv run python vmcheck.py VM名称 --folder ReflexCUA --port 2222`，按需替换名称和目录。脚本只检查运行状态、本机 SSH 转发规则和来宾虚拟化标识，再运行固定测试集。SSH 需预先认证，目录参数为来宾用户主目录的一级子目录。脚本不启动虚拟机，不改快照和转发配置。
 
+### Blender 真实应用示例
+
+在有 Xvfb、xauth 和软件 OpenGL 的 Linux 来宾运行。当前实测版本为 [Blender 3.6.23 官方 Linux x64](https://download.blender.org/release/Blender3.6/)。参数传已解压的可信可执行文件路径。启动临时主目录和出厂场景，禁用脚本自动运行，不打开个人工程。
+
+```sh
+uv run blender_task.py --blender /path/to/blender --showcase
+uv run python -m recorder.blender_video runs/linux/blender/latest --font /path/to/cjk-font.ttc --output orbit.mp4
+```
+
+测试只在新建的 1280 × 800 Xvfb 显示器操作。检查 PID、焦点和窗口尺寸后，执行器经 XTEST 发送鼠标中键、移动和受限按键。文字停止信号触发松键，虚拟显示器回读确认中键已释放。测试程序显式恢复后再执行新计划。独立检查点在画面稳定后测量，视频旁栏展示最近一次测量。界面版本、默认主题或分辨率变化可能导致验收失败。未使用 bpy、Python 控制台或应用内部数据。设置 `REFLEX_BLENDER=/path/to/blender` 可启用集成测试。
+
 ## 看结果
 
 输出按 `runs/<平台>/<任务>/<批次>/` 存放。两端演示成片可集中存放在 `runs/reports/videos/`，不随 Git 分发。
@@ -61,7 +73,7 @@ Beacon 需要 Python 带 Tk。Windows 使用独立 Win32 桌面，校验窗口�
 
 ## 回放和训练导出
 
-对当前版本的报价、改名、拖拽和 Beacon 运行结果，指定一个或多个批次目录。下例在 Windows 上使用。虚拟机替换为 `runs/linux`。输出文件必须是新文件。
+对当前版本的报价、改名、拖拽、Blender 和 Beacon 运行结果，指定一个或多个批次目录。下例在 Windows 上使用。虚拟机替换为 `runs/linux`。输出文件必须是新文件。
 
 ```sh
 uv run python -m recorder.review runs/windows/rename/latest runs/windows/motion/latest --output review.html

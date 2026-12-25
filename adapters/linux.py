@@ -39,7 +39,7 @@ class Linux:
 
 
 @asynccontextmanager
-async def launch(argv):
+async def private_display(width, height):
     server = shutil.which("Xvfb")
     if not server:
         raise RuntimeError("Xvfb required on PATH")
@@ -60,14 +60,14 @@ async def launch(argv):
             addr,
             "-screen",
             "0",
-            "800x500x24",
+            f"{width}x{height}x24",
             "-auth",
             str(cookie),
             "-nolisten",
             "tcp",
             env=env,
         )
-        task = d = None
+        d = None
         try:
             for _ in range(100):
                 await asyncio.sleep(0.04)
@@ -84,8 +84,31 @@ async def launch(argv):
                     os.environ.pop("XAUTHORITY")
                 else:
                     os.environ["XAUTHORITY"] = previous
-            title = "Reflex" + secrets.token_hex(8)
-            task = await asyncio.create_subprocess_exec(*argv, title, env=env)
+            yield d, env
+        finally:
+            if d is not None:
+                d.close()
+            await shutdown(x)
+
+
+async def shutdown(child):
+    if child.returncode is None:
+        try:
+            child.terminate()
+            await asyncio.wait_for(child.wait(), 3)
+        except TimeoutError:
+            child.kill()
+            await child.wait()
+        except ProcessLookupError:
+            await child.wait()
+
+
+@asynccontextmanager
+async def launch(argv):
+    async with private_display(800, 500) as (d, env):
+        title = "Reflex" + secrets.token_hex(8)
+        task = await asyncio.create_subprocess_exec(*argv, title, env=env)
+        try:
             for _ in range(100):
                 await asyncio.sleep(0.05)
                 for win in d.screen().root.query_tree().children:
@@ -100,9 +123,4 @@ async def launch(argv):
                         return
             raise TimeoutError("no X11 task window")
         finally:
-            if d is not None:
-                d.close()
-            for child in (task, x):
-                if child and child.returncode is None:
-                    child.terminate()
-                    await child.wait()
+            await shutdown(task)

@@ -103,8 +103,12 @@ class Executor:
             if self.stop.is_set() or self.held:
                 raise RuntimeError("cannot replan")
             self.plan += 1
-            self.log.emit("replan", plan_id=self.plan, reason=reason)
-            return await self._capture()
+            try:
+                self.log.emit("replan", plan_id=self.plan, reason=reason)
+                return await self._capture()
+            except BaseException:
+                self.stop.set()
+                raise
 
     async def resume(self):
         async with self.lock:

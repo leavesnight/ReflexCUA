@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from core.action_chunk import CANVAS, QUOTE, RENAME, Slice, validate
+from core.action_chunk import BLENDER, CANVAS, QUOTE, RENAME, Slice, validate
 
 
 def require(ok, reason):
@@ -203,7 +203,13 @@ def read_episode(root):
     require(not (root / "INCOMPLETE").exists(), "recording unavailable")
     meta = load(root, "manifest.json")
     verdict = load(root, "verdict.json")
-    policies = {"quote": QUOTE, "rename": RENAME, "motion": CANVAS, "beacon": QUOTE}
+    policies = {
+        "quote": QUOTE,
+        "rename": RENAME,
+        "motion": CANVAS,
+        "beacon": QUOTE,
+        "blender": BLENDER,
+    }
     require(
         meta["task"] in policies
         and meta["source"] == "fixture"
@@ -212,7 +218,8 @@ def read_episode(root):
     )
     size = (meta["width"], meta["height"])
     require(
-        size == ((800, 500) if meta["task"] == "beacon" else (960, 640)),
+        size
+        == {"beacon": (800, 500), "blender": (1280, 800)}.get(meta["task"], (960, 640)),
         "unsupported dimensions",
     )
     with asset(root, "events.jsonl").open(encoding="utf8") as f:

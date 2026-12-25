@@ -13,6 +13,9 @@ class ActionPolicy:
 
 
 QUOTE = ActionPolicy()
+BLENDER = ActionPolicy(
+    (), ("Escape", "KP_1", "s", "2", "Return", "Control+z"), (), False
+)
 CANVAS = ActionPolicy((), (), ("Shift", "w", "a", "s", "d"), False)
 RENAME = ActionPolicy(
     ("终稿", "测试 01"), ("F2", "Control+a", "Escape", "Enter"), (), False

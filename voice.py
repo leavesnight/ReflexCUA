@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import json
 import os
+import wave
+from contextlib import ExitStack
 from pathlib import Path
 
 from playwright.async_api import async_playwright
@@ -12,6 +14,7 @@ from core.action_chunk import Slice
 from core.episode import reset
 from inference.action_dsl import bind
 from realtime.asr import ChineseCTC, mic_blocks, wav_blocks
+from realtime.echo import FilteredRecognizer
 from realtime.voice import recognize
 from recorder.audio import AudioTracks
 from recorder.batches import batch_dir
@@ -26,6 +29,7 @@ async def run(browser, root, engine, blocks, *, retain=False, source="wav"):
         "quote",
         case="voice",
         speech_source=source,
+        reference_filter=isinstance(engine, FilteredRecognizer),
         audio_tracks=["user"] if retain else [],
     ) as (session, _, downloads):
         ex = session.ex
@@ -61,6 +65,9 @@ async def run(browser, root, engine, blocks, *, retain=False, source="wav"):
             stats["paused"] = ex.stop.is_set()
             stats["blocked"] = blocked
             stats["held"] = sorted(ex.held)
+            if isinstance(engine, FilteredRecognizer):
+                stats["echo"] = engine.stats()
+                ex.log.emit("echo_filter", **stats["echo"])
         finally:
             tracks.close()
     result = {
@@ -89,9 +96,13 @@ async def main(root, args):
         try:
             source = "wav" if args.wav else "microphone"
             blocks = wav_blocks(args.wav) if args.wav else mic_blocks(args.mic_seconds)
-            result = await run(
-                browser, root, engine, blocks, retain=args.keep_audio, source=source
-            )
+            with ExitStack() as stack:
+                if args.reference:
+                    ref = stack.enter_context(wave.open(str(args.reference), "rb"))
+                    engine = FilteredRecognizer(engine, ref, args.delay_ms)
+                result = await run(
+                    browser, root, engine, blocks, retain=args.keep_audio, source=source
+                )
             print(result, flush=True)
             if not result["passed"]:
                 raise RuntimeError(
@@ -103,6 +114,12 @@ async def main(root, args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--reference", type=Path, help="Synchronized playback reference for --wav"
+    )
+    parser.add_argument(
+        "--delay-ms", type=int, default=0, help="Measured reference delay"
+    )
     parser.add_argument(
         "--model",
         required=True,
@@ -123,5 +140,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--collect", action="store_true")
     args = parser.parse_args()
+    if (args.reference and not args.wav) or (args.delay_ms and not args.reference):
+        parser.error("the echo filter requires an input WAV and a reference WAV")
     with batch_dir(BASE, "voice", args.collect) as root:
         asyncio.run(main(root, args))

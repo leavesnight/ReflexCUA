@@ -74,6 +74,13 @@ uv run --extra speech voice.py --model MODEL --wav MODEL/test_wavs/0.wav
 uv run --extra speech --extra microphone voice.py --model MODEL --mic-seconds 5
 ```
 
+有授权且已同步的播放参考轨时，可选用 [WebRTC AEC](https://pypi.org/project/pywebrtc-audio/0.2.0/)。第一条命令比较相同片段过滤前后的识别结果，第二条把过滤接到报价页。示例故意用两段不同的讲话测试参考不匹配时能否保留原话。参考轨须覆盖整段输入，`--delay-ms` 可填实测的播放到收音延迟。默认不启用，也不会读取系统回放设备。
+
+```sh
+uv run --extra speech --extra echo python -m benchmarks.echo MODEL MODEL/test_wavs/1.wav MODEL/test_wavs/0.wav
+uv run --extra speech --extra echo voice.py --model MODEL --wav MODEL/test_wavs/1.wav --reference MODEL/test_wavs/0.wav
+```
+
 ## 看结果
 
 输出按 `runs/<平台>/<任务>/<批次>/` 存放。两端演示成片可集中存放在 `runs/reports/videos/`，不随 Git 分发。

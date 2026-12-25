@@ -19,6 +19,10 @@ speech = [
 microphone = [
     "sounddevice==0.5.6",
 ]
+echo = [
+    "numpy>=1.26,<3",
+    "pywebrtc-audio==0.2.0",
+]
 
 [dependency-groups]
 dev = ["ruff==0.17.8"]

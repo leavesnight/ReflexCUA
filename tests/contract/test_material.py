@@ -64,6 +64,16 @@ class Material(IsolatedAsyncioTestCase):
                 self.assertEqual(episode(root, {})["accepted"], 0)
                 self.assertFalse(examples(root)[1])
                 _, rows, _ = read_episode(root)
+                mutated = copy.deepcopy(rows)
+                next(
+                    r
+                    for r in mutated
+                    if r["type"] == "dispatch"
+                    and r["op"] == "click"
+                    and r["plan_id"] == 2
+                )["frame_id"] = 1
+                with self.assertRaisesRegex(ValueError, "stale material target"):
+                    measure(root, case, mutated)
                 for field, value in (("frame_id", 1), ("face_rgb", [0, 0, 0])):
                     mutated = copy.deepcopy(rows)
                     next(

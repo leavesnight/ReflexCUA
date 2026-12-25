@@ -107,7 +107,16 @@ async def exercise(session, case, pace):
     await click(PREVIEW)
     await check("ready", "neutral", False)
     await click(SWATCH)
-    await until(wheel, "palette")
+    # The preview can be visible while Blender is still busy drawing it.
+    # Wait for the actual wheel, without repeating the swatch click.
+    opened = ex.log.now()
+    await until(wheel, "palette", timeout=45)
+    ex.log.emit(
+        "palette_ready",
+        frame_id=ex.frame,
+        plan_id=ex.plan,
+        wait_ms=ex.log.now() - opened,
+    )
     await point(RED)
     if case == "after":
         await act("click", coords(RED))

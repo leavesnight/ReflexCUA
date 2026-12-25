@@ -167,6 +167,25 @@ def measure(root, case, rows):
     if case == "after":
         expected.append((1, RED))
     require(clicks == expected + [(2, BLUE)], "color dispatch count")
+    for action in of("dispatch"):
+        if action["op"] != "click":
+            continue
+        frame = frames.get(action["frame_id"])
+        require(
+            frame
+            and frame["plan_id"] == action["plan_id"]
+            and frame["seq"] < action["seq"]
+            and not any(
+                row["type"] in ("frame", "dispatch", "interrupt")
+                for row in rows[frame["seq"] : action["seq"] - 1]
+            ),
+            "stale material target",
+        )
+        with Image.open(asset(root, frame["path"])) as png:
+            require(
+                click_allowed(png.convert("RGB"), tuple(action["pixel_xy"])),
+                "unconfirmed material target",
+            )
     require(
         [r["value"] for r in of("dispatch") if r["op"] == "hotkey"]
         == ["Escape", "KP_1"] + ["KP_Add"] * 5
